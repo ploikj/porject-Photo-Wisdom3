@@ -19,7 +19,7 @@
 | **ภาพที่ 3.41** | ER Diagram | ✅ |
 | ตารางที่ 3.1 | สัญลักษณ์ของ Use Case Diagram | ✅ |
 | ตารางที่ 3.2 | รายการ Use Case | ✅ |
-| ตารางที่ 3.3 – 3.25 | Use Case Description ของ UC-01 – UC-23 | – (ต้องเขียนใหม่ให้ตรงกับตารางที่ 3.2) |
+| ตารางที่ 3.3 – 3.25 | Use Case Description ของ UC-01 – UC-23 | ✅ |
 | ตารางที่ 3.26 | สัญลักษณ์ของ Class Diagram | ✅ |
 | ตารางที่ 3.27 | คำอธิบาย Entity Class | ✅ |
 | ตารางที่ 3.28 | Operation ของ Entity Class กับ API ใน `server.js` | ✅ |
@@ -174,6 +174,391 @@ classDiagram
 | UC-23 | ลบบัญชีผู้ใช้ | Super Admin | `admin.js` | `DELETE /api/users/:username` |
 
 > **ไม่รวมใน diagram:** Google Login (`POST /api/auth/google`, `auth.googleLogin()`) มีโค้ดต้นแบบอยู่ แต่ใช้งานจากหน้าเว็บไม่ได้ เพราะ `login.html` เรียก callback `handleCredentialResponse` ซึ่งไม่มีอยู่ในโค้ด และยังใช้ `YOUR_GOOGLE_CLIENT_ID` ถ้าจะเก็บไว้ ต้องแก้โค้ดก่อนแล้วเพิ่มเป็น UC-24 (ดู issue #2)
+
+
+### คำอธิบาย Use Case (Use Case Description)
+
+ตารางที่ 3.3 – 3.25 อธิบาย Use Case ทั้ง 23 รายการตามตารางที่ 3.2 เขียนจากการทำงานจริงของโค้ด และขั้นตอนตรงกับ Sequence Diagram ภาพที่ 3.18 – 3.40
+
+- **Main Flow:** เส้นทางปกติ
+- **Alternative Flow:** เส้นทางอื่นที่ยังสำเร็จได้
+- **Exceptional Flow:** กรณีที่ทำไม่สำเร็จ
+- ข้อที่มีคำว่า **(ข้อจำกัดของระบบปัจจุบัน)** คือพฤติกรรมจริงของโค้ดที่ควรแก้หรือระบุในบทที่ 6
+
+##### ตารางที่ 3.3 Use Case สมัครสมาชิก (Register)
+
+| Use Case Title | สมัครสมาชิก (Register) |
+| :--- | :--- |
+| Use Case ID | UC-01 |
+| Primary Actor | ผู้เยี่ยมชม (Guest) |
+| Stakeholder | – |
+| Pre-condition | ยังไม่ได้เข้าสู่ระบบ |
+| Post-condition | มีบัญชีใหม่ในตาราง `users` บทบาท `user` พร้อมรูปโปรไฟล์เริ่มต้น |
+| Main Flow | 1. ผู้เยี่ยมชมคลิกลิงก์ "Create an Account" ในหน้าเข้าสู่ระบบ<br>2. ระบบแสดงฟอร์มสมัครสมาชิก ได้แก่ Full Name, Username, Password และ Confirm Password<br>3. ผู้เยี่ยมชมกรอกข้อมูลแล้วกด Sign Up<br>4. ระบบตรวจว่ารหัสผ่านทั้งสองช่องตรงกันและยาวอย่างน้อย 4 ตัวอักษร<br>5. ระบบส่งข้อมูลไปที่ `POST /api/register`<br>6. ระบบตรวจว่าชื่อผู้ใช้ยังไม่มีในระบบ<br>7. ระบบสร้างรูปโปรไฟล์เริ่มต้นจากชื่อที่แสดง และบันทึกบัญชีใหม่ด้วยบทบาท user<br>8. ระบบแสดงข้อความ "Registration successful! Please login." และพาไปหน้าเข้าสู่ระบบ |
+| Alternative Flow | ขั้นที่ 7: ถ้าไม่ได้กรอกชื่อที่แสดง ระบบใช้ชื่อผู้ใช้เป็นชื่อที่แสดงแทน |
+| Exceptional Flow ที่ 1 | รหัสผ่านไม่ตรงกัน (ขั้นที่ 4): ระบบแสดง "Passwords do not match!" และไม่ส่งข้อมูล ผู้เยี่ยมชมแก้ไขในฟอร์มเดิม |
+| Exceptional Flow ที่ 2 | รหัสผ่านสั้นกว่า 4 ตัวอักษร (ขั้นที่ 4): ระบบแสดง "Password must be at least 4 characters." และไม่ส่งข้อมูล |
+| Exceptional Flow ที่ 3 | ชื่อผู้ใช้ซ้ำ (ขั้นที่ 6): เซิร์ฟเวอร์ตอบ 400 "Username already taken" ระบบแสดงข้อความนี้ และให้กดสมัครใหม่ได้โดยข้อมูลในฟอร์มยังอยู่ |
+| Sequence Diagram / API | ภาพที่ 3.18 / `POST /api/register` |
+
+##### ตารางที่ 3.4 Use Case เข้าสู่ระบบ (Login)
+
+| Use Case Title | เข้าสู่ระบบ (Login) |
+| :--- | :--- |
+| Use Case ID | UC-02 |
+| Primary Actor | ผู้เยี่ยมชม (Guest) |
+| Stakeholder | – |
+| Pre-condition | มีบัญชีในระบบแล้ว (UC-01) |
+| Post-condition | ข้อมูลผู้ใช้ (ไม่รวมรหัสผ่าน) ถูกเก็บใน `localStorage` คีย์ `pc_current_user` และแถบเมนูเปลี่ยนเป็น Profile และ Logout (มี Admin เพิ่มเมื่อบทบาทเป็น admin) |
+| Main Flow | 1. ผู้เยี่ยมชมคลิก Login ในแถบเมนู<br>2. ระบบแสดงฟอร์มเข้าสู่ระบบ<br>3. ผู้เยี่ยมชมกรอก Username และ Password แล้วกด Sign In<br>4. ระบบส่งข้อมูลไปที่ `POST /api/login`<br>5. ระบบค้นหาบัญชีที่ชื่อผู้ใช้และรหัสผ่านตรงกัน<br>6. ระบบตรวจว่าบัญชีไม่ถูกระงับ<br>7. ระบบส่งข้อมูลผู้ใช้กลับ และเก็บไว้ใน localStorage<br>8. ระบบพาไปหน้าฟีด (`index.html`) ทุกบทบาท |
+| Alternative Flow | – |
+| Exceptional Flow ที่ 1 | ไม่พบบัญชีหรือรหัสผ่านไม่ถูกต้อง (ขั้นที่ 5): เซิร์ฟเวอร์ตอบ 401 "Invalid credentials" ระบบแสดงข้อความ และให้กรอกใหม่ |
+| Exceptional Flow ที่ 2 | บัญชีถูกระงับ (ขั้นที่ 6): เซิร์ฟเวอร์ตอบ 403 "Your account has been banned." ระบบแสดงข้อความและไม่ให้เข้าสู่ระบบ |
+| Sequence Diagram / API | ภาพที่ 3.19 / `POST /api/login` |
+
+##### ตารางที่ 3.5 Use Case ดูฟีดภาพถ่าย (View Feed)
+
+| Use Case Title | ดูฟีดภาพถ่าย (View Feed) |
+| :--- | :--- |
+| Use Case ID | UC-03 |
+| Primary Actor | ผู้เยี่ยมชม (Guest) และผู้ใช้ทุกระดับ |
+| Stakeholder | สมาชิกผู้โพสต์ภาพ |
+| Pre-condition | – |
+| Post-condition | – |
+| Main Flow | 1. ผู้ใช้เปิดหน้าแรกหรือคลิก Feed<br>2. ระบบดึงภาพทั้งหมดจาก `GET /api/photos` พร้อมข้อมูลผู้โพสต์และความคิดเห็น เรียงจากใหม่ไปเก่า<br>3. ระบบแสดงการ์ดภาพ ได้แก่ รูปและชื่อผู้โพสต์ วันที่ ภาพ คำบรรยาย กล้องและเลนส์ ยอดถูกใจ และจำนวนความคิดเห็น<br>4. ผู้ใช้เลื่อนดูภาพ และคลิกภาพหรือปุ่ม Comments เพื่อดูรายละเอียด (UC-04) |
+| Alternative Flow | ขั้นที่ 3: ถ้าผู้ใช้ล็อกอินอยู่ ระบบแสดงปุ่ม Edit บนภาพของตนเอง (UC-12) และผู้ดูแลระบบเห็นปุ่ม Edit และ Delete (Admin) บนทุกภาพ (UC-21) |
+| Exceptional Flow ที่ 1 | เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (ขั้นที่ 2): ระบบแสดง "Failed to load feed. Is the server running?" |
+| Exceptional Flow ที่ 2 | ยังไม่มีภาพในระบบ: ระบบแสดงพื้นที่ว่างโดยไม่มีข้อความ **(ข้อจำกัดของระบบปัจจุบัน)** |
+| Sequence Diagram / API | ภาพที่ 3.20 / `GET /api/photos` |
+
+##### ตารางที่ 3.6 Use Case ดูรายละเอียดภาพถ่าย (View Photo Detail)
+
+| Use Case Title | ดูรายละเอียดภาพถ่าย (View Photo Detail) |
+| :--- | :--- |
+| Use Case ID | UC-04 |
+| Primary Actor | ผู้เยี่ยมชม (Guest) และผู้ใช้ทุกระดับ |
+| Stakeholder | สมาชิกผู้โพสต์ภาพ |
+| Pre-condition | – |
+| Post-condition | – |
+| Main Flow | 1. ผู้ใช้คลิกภาพหรือปุ่ม Comments จากหน้าฟีด ผลการค้นหา หรือโปรไฟล์<br>2. ระบบเปิด `photo.html?id=รหัสภาพ` และดึงข้อมูลจาก `GET /api/photos/:id`<br>3. ระบบแสดงภาพขนาดใหญ่ ผู้โพสต์ วันที่ คำบรรยาย กล้องและเลนส์ และปุ่ม Like พร้อมยอดถูกใจ<br>4. ระบบจัดความคิดเห็นเป็นลำดับชั้นตาม `parent_id` และแสดงแบบซ้อน<br>5. ถ้าผู้ใช้ล็อกอินอยู่ ระบบแสดงฟอร์มแสดงความคิดเห็น (UC-14) ถ้าไม่ได้ล็อกอิน ระบบแสดงลิงก์ "Login to post a comment." |
+| Alternative Flow | ขั้นที่ 4: ถ้ายังไม่มีความคิดเห็น ระบบแสดง "No comments yet. Be the first!" |
+| Exceptional Flow ที่ 1 | URL ไม่มีรหัสภาพ (ขั้นที่ 2): ระบบแสดง "No photo specified." |
+| Exceptional Flow ที่ 2 | ไม่พบภาพหรือภาพถูกลบแล้ว (ขั้นที่ 2): เซิร์ฟเวอร์ตอบ 404 ระบบแสดง "Photo not found." |
+| Exceptional Flow ที่ 3 | เกิดข้อผิดพลาดระหว่างโหลด: ระบบแสดง "Error loading content." |
+| Sequence Diagram / API | ภาพที่ 3.21 / `GET /api/photos/:id` |
+
+##### ตารางที่ 3.7 Use Case ค้นหาภาพถ่าย (Search Photos)
+
+| Use Case Title | ค้นหาภาพถ่าย (Search Photos) |
+| :--- | :--- |
+| Use Case ID | UC-05 |
+| Primary Actor | ผู้เยี่ยมชม (Guest) และผู้ใช้ทุกระดับ |
+| Stakeholder | – |
+| Pre-condition | – |
+| Post-condition | – |
+| Main Flow | 1. ผู้ใช้คลิก Search ในแถบเมนู<br>2. ระบบดึงภาพทั้งหมดจาก `GET /api/photos` ครั้งเดียว และแสดงภาพทั้งหมด<br>3. ผู้ใช้พิมพ์คำค้นและเลือกตัวกรอง ได้แก่ All, Camera, Lens หรือ Author<br>4. ระบบกรองภาพที่ browser ทันทีทุกครั้งที่พิมพ์หรือเปลี่ยนตัวกรอง (All ค้นจากกล้อง เลนส์ ชื่อผู้โพสต์ และคำบรรยายรวมกัน) โดยไม่ส่งคำขอใหม่ไปเซิร์ฟเวอร์<br>5. ระบบแสดงภาพที่ตรงกัน ผู้ใช้คลิกภาพเพื่อดูรายละเอียด (UC-04) |
+| Alternative Flow | – |
+| Exceptional Flow ที่ 1 | ไม่พบภาพที่ตรงกัน (ขั้นที่ 4): ระบบแสดง "No results found." และให้ผู้ใช้เปลี่ยนคำค้นได้ |
+| Exceptional Flow ที่ 2 | โหลดข้อมูลไม่สำเร็จ (ขั้นที่ 2): ระบบแสดง "Failed to load data." |
+| Sequence Diagram / API | ภาพที่ 3.22 / `GET /api/photos` |
+
+##### ตารางที่ 3.8 Use Case ดูกระดานสนทนาและอ่านกระทู้ (View Board / Topic)
+
+| Use Case Title | ดูกระดานสนทนาและอ่านกระทู้ (View Board / Topic) |
+| :--- | :--- |
+| Use Case ID | UC-06 |
+| Primary Actor | ผู้เยี่ยมชม (Guest) และผู้ใช้ทุกระดับ |
+| Stakeholder | สมาชิกผู้ตั้งกระทู้ |
+| Pre-condition | – |
+| Post-condition | ยอดเข้าชม (`views`) ของกระทู้ที่เปิดอ่านเพิ่มขึ้น 1 |
+| Main Flow | 1. ผู้ใช้คลิก Board ในแถบเมนู<br>2. ระบบดึงกระทู้ทั้งหมดจาก `GET /api/topics` เรียงจากใหม่ไปเก่า<br>3. ระบบแสดงรายการกระทู้ ได้แก่ หัวข้อ ผู้ตั้ง จำนวนคำตอบ และยอดเข้าชม<br>4. ผู้ใช้คลิกหัวข้อกระทู้ ระบบเปิด `topic.html?id=รหัสกระทู้`<br>5. ระบบดึงกระทู้จาก `GET /api/topics/:id` และเพิ่มยอดเข้าชม 1<br>6. ระบบดึงคำตอบจาก `GET /api/topics/:id/comments`<br>7. ระบบแสดงหัวข้อ หมวดหมู่ วันที่ และคำตอบเรียงตามเวลา ถ้าผู้ใช้ล็อกอินอยู่จะเห็นฟอร์มตอบกระทู้ (UC-16) |
+| Alternative Flow | ขั้นที่ 3: ผู้ใช้พิมพ์คำในช่องค้นหากระทู้ ระบบกรองรายการตามหัวข้อหรือชื่อผู้ตั้งที่ browser |
+| Exceptional Flow ที่ 1 | ยังไม่มีกระทู้หรือค้นหาไม่พบ (ขั้นที่ 3): ระบบแสดง "No topics found." |
+| Exceptional Flow ที่ 2 | URL ไม่มีรหัสกระทู้ (ขั้นที่ 4): ระบบแสดง "No topic specified" และพากลับหน้า Board |
+| Exceptional Flow ที่ 3 | ไม่พบกระทู้ (ขั้นที่ 5): เซิร์ฟเวอร์ตอบ 404 แต่หน้าเว็บไม่ได้ตรวจ จึงแสดงหน้ากระทู้ที่ไม่มีข้อมูล **(ข้อจำกัดของระบบปัจจุบัน)** |
+| Sequence Diagram / API | ภาพที่ 3.23 / `GET /api/topics`, `GET /api/topics/:id`, `GET /api/topics/:id/comments` |
+
+##### ตารางที่ 3.9 Use Case ดูกิจกรรมและรายละเอียดกิจกรรม (View Events)
+
+| Use Case Title | ดูกิจกรรมและรายละเอียดกิจกรรม (View Events) |
+| :--- | :--- |
+| Use Case ID | UC-07 |
+| Primary Actor | ผู้เยี่ยมชม (Guest) และผู้ใช้ทุกระดับ |
+| Stakeholder | สมาชิกผู้สร้างกิจกรรม |
+| Pre-condition | – |
+| Post-condition | – |
+| Main Flow | 1. ผู้ใช้คลิก Events ในแถบเมนู<br>2. ระบบดึงกิจกรรมทั้งหมดจาก `GET /api/events` เรียงตามวันที่สร้างจากใหม่ไปเก่า<br>3. ระบบแสดงการ์ดกิจกรรม ได้แก่ ภาพโปสเตอร์ ชื่อกิจกรรม วันเวลา และสถานที่<br>4. ผู้ใช้คลิกการ์ด ระบบเปิด `event.html?id=รหัสกิจกรรม`<br>5. ระบบดึงกิจกรรมจาก `GET /api/events/:id`<br>6. ระบบแสดงโปสเตอร์ ชื่อ วันเวลา สถานที่ รายละเอียด ลิงก์เพิ่มเติม และผู้สร้าง |
+| Alternative Flow | ขั้นที่ 3 และ 6: ถ้าผู้ใช้เป็นผู้สร้างกิจกรรมหรือผู้ดูแลระบบ ระบบแสดงปุ่ม Edit และ Delete (UC-17, UC-21) |
+| Exceptional Flow ที่ 1 | ยังไม่มีกิจกรรม (ขั้นที่ 3): ระบบแสดง "No upcoming events found. Be the first to post one!" |
+| Exceptional Flow ที่ 2 | URL ไม่มีรหัสกิจกรรม (ขั้นที่ 4): ระบบพากลับหน้า Events |
+| Exceptional Flow ที่ 3 | ไม่พบกิจกรรมหรือถูกลบแล้ว (ขั้นที่ 5): เซิร์ฟเวอร์ตอบ 404 ระบบแสดง "Event not found." |
+| Sequence Diagram / API | ภาพที่ 3.24 / `GET /api/events`, `GET /api/events/:id` |
+
+##### ตารางที่ 3.10 Use Case ออกจากระบบ (Logout)
+
+| Use Case Title | ออกจากระบบ (Logout) |
+| :--- | :--- |
+| Use Case ID | UC-08 |
+| Primary Actor | สมาชิก (Member) |
+| Stakeholder | – |
+| Pre-condition | เข้าสู่ระบบแล้ว |
+| Post-condition | ข้อมูลผู้ใช้ถูกลบออกจาก localStorage และผู้ใช้กลับเป็นผู้เยี่ยมชม |
+| Main Flow | 1. สมาชิกคลิก Logout ในแถบเมนู<br>2. ระบบลบคีย์ `pc_current_user` (และ `user`, `user_token`) ออกจาก localStorage<br>3. ระบบพาไปหน้าเข้าสู่ระบบ และแถบเมนูกลับเป็นปุ่ม Login |
+| Alternative Flow | – |
+| Exceptional Flow ที่ 1 | – (การออกจากระบบทำที่ browser เท่านั้น ไม่มีการติดต่อเซิร์ฟเวอร์) |
+| Sequence Diagram / API | ภาพที่ 3.25 / – |
+
+##### ตารางที่ 3.11 Use Case ดูโปรไฟล์สมาชิก (View Profile)
+
+| Use Case Title | ดูโปรไฟล์สมาชิก (View Profile) |
+| :--- | :--- |
+| Use Case ID | UC-09 |
+| Primary Actor | สมาชิก (Member) |
+| Stakeholder | สมาชิกเจ้าของโปรไฟล์ |
+| Pre-condition | เข้าสู่ระบบแล้ว |
+| Post-condition | – |
+| Main Flow | 1. สมาชิกคลิก Profile ในแถบเมนู (หรือเปิด `profile.html?username=ชื่อผู้ใช้` เพื่อดูโปรไฟล์ของผู้อื่น)<br>2. ระบบตรวจว่าเข้าสู่ระบบแล้ว<br>3. ระบบดึงรายชื่อผู้ใช้จาก `GET /api/users` และเลือกผู้ใช้เป้าหมาย (ถ้าไม่ระบุ username จะเป็นตนเอง)<br>4. ระบบแสดงรูปโปรไฟล์ ชื่อ @username ป้าย Admin (ถ้ามี) Bio กล้อง เลนส์ ช่องทางติดต่อ และสถานะ Open for work<br>5. ระบบดึงภาพของผู้ใช้จาก `GET /api/photos?username=` และแสดงเป็นแกลเลอรี<br>6. ผู้ใช้คลิกภาพในแกลเลอรีเพื่อดูรายละเอียด (UC-04) |
+| Alternative Flow | ขั้นที่ 4: ถ้าเป็นเจ้าของโปรไฟล์หรือผู้ดูแลระบบ ระบบแสดงปุ่ม Edit Profile (UC-10) |
+| Exceptional Flow ที่ 1 | ยังไม่ได้เข้าสู่ระบบ (ขั้นที่ 2): ระบบพาไปหน้าเข้าสู่ระบบ |
+| Exceptional Flow ที่ 2 | ไม่พบผู้ใช้ (ขั้นที่ 3): ระบบแสดง "User not found" |
+| Exceptional Flow ที่ 3 | โหลดข้อมูลไม่สำเร็จ: ระบบแสดง "Failed to load profile" |
+| Sequence Diagram / API | ภาพที่ 3.26 / `GET /api/users`, `GET /api/photos?username=` |
+
+##### ตารางที่ 3.12 Use Case แก้ไขข้อมูลส่วนตัว (Edit Profile)
+
+| Use Case Title | แก้ไขข้อมูลส่วนตัว (Edit Profile) |
+| :--- | :--- |
+| Use Case ID | UC-10 |
+| Primary Actor | สมาชิก (Member) |
+| Stakeholder | – |
+| Pre-condition | เข้าสู่ระบบแล้ว และอยู่ในหน้าโปรไฟล์ของตนเอง (UC-09) |
+| Post-condition | ข้อมูลโปรไฟล์ในตาราง `users` ถูกอัปเดต และรูปโปรไฟล์ใหม่ (ถ้ามี) ถูกบันทึกในโฟลเดอร์ `uploads/` |
+| Main Flow | 1. สมาชิกกดปุ่ม Edit Profile<br>2. ระบบแสดงหน้าต่างแก้ไขพร้อมค่าปัจจุบัน ได้แก่ Bio, Facebook, Instagram, กล้อง, เลนส์, Open for Work และรูปโปรไฟล์<br>3. สมาชิกแก้ข้อมูลแล้วกด Save Changes<br>4. ระบบส่งข้อมูลแบบ FormData ไปที่ `PUT /api/users/:username`<br>5. เซิร์ฟเวอร์ตรวจว่าผู้ส่งคำขอเป็นเจ้าของโปรไฟล์หรือเป็นผู้ดูแลระบบ<br>6. เซิร์ฟเวอร์บันทึกข้อมูล โดยเปลี่ยนรูปโปรไฟล์เฉพาะเมื่อมีการเลือกไฟล์ใหม่<br>7. ระบบปิดหน้าต่างแก้ไขและแสดงโปรไฟล์ด้วยข้อมูลใหม่ |
+| Alternative Flow | ขั้นที่ 3: สมาชิกกด Cancel ระบบปิดหน้าต่างโดยไม่บันทึก |
+| Exceptional Flow ที่ 1 | ไม่มีสิทธิ์แก้ไข (ขั้นที่ 5): เซิร์ฟเวอร์ตอบ 403 "Unauthorized" ระบบแสดง "Failed: Unauthorized" ไฟล์รูปที่ส่งมาค้างอยู่ใน `uploads/` **(ข้อจำกัดของระบบปัจจุบัน)** |
+| Exceptional Flow ที่ 2 | ไม่พบผู้ส่งคำขอ (ขั้นที่ 5): เซิร์ฟเวอร์ตอบ 401 ระบบแสดงข้อความผิดพลาด |
+| Sequence Diagram / API | ภาพที่ 3.27 / `PUT /api/users/:username` |
+
+หมายเหตุ: ระบบปัจจุบันไม่มีการแก้ไขชื่อที่แสดง ชื่อผู้ใช้ หรือรหัสผ่าน
+
+##### ตารางที่ 3.13 Use Case อัปโหลดภาพถ่าย (Upload Photo)
+
+| Use Case Title | อัปโหลดภาพถ่าย (Upload Photo) |
+| :--- | :--- |
+| Use Case ID | UC-11 |
+| Primary Actor | สมาชิก (Member) |
+| Stakeholder | สมาชิกคนอื่น (ผู้ชมภาพ) |
+| Pre-condition | เข้าสู่ระบบแล้ว |
+| Post-condition | มีไฟล์ภาพใหม่ในโฟลเดอร์ `uploads/` และมีข้อมูลภาพใหม่ในตาราง `photos` |
+| Main Flow | 1. สมาชิกคลิก Upload ในแถบเมนู<br>2. ระบบตรวจว่าเข้าสู่ระบบแล้ว และแสดงฟอร์มอัปโหลด<br>3. สมาชิกเลือกไฟล์ภาพ ระบบแสดงภาพตัวอย่าง<br>4. สมาชิกกรอก Caption, Camera และ Lens แล้วกด Post Photo<br>5. ระบบตรวจว่าเลือกไฟล์แล้ว<br>6. ระบบส่งข้อมูลแบบ FormData ไปที่ `POST /api/photos`<br>7. เซิร์ฟเวอร์บันทึกไฟล์ลง `uploads/` ด้วยชื่อใหม่ (เวลา + เลขสุ่ม)<br>8. เซิร์ฟเวอร์บันทึกข้อมูลภาพ ได้แก่ ผู้อัปโหลด ที่อยู่ไฟล์ คำบรรยาย กล้อง และเลนส์<br>9. ระบบพาไปหน้าฟีด ภาพใหม่อยู่บนสุด |
+| Alternative Flow | ขั้นที่ 4: ไม่กรอก Camera หรือ Lens ระบบบันทึกเป็นค่าว่าง (NULL) |
+| Exceptional Flow ที่ 1 | ไม่ได้เลือกไฟล์ (ขั้นที่ 5): ระบบแสดง "Please select a file!" และไม่ส่งข้อมูล |
+| Exceptional Flow ที่ 2 | ไม่พบผู้ใช้ (ขั้นที่ 8): เซิร์ฟเวอร์ตอบ 401 ระบบแสดง "Failed: User not found" |
+| Exceptional Flow ที่ 3 | เชื่อมต่อเซิร์ฟเวอร์ไม่ได้: ระบบแสดง "Error connecting to server." |
+| Sequence Diagram / API | ภาพที่ 3.28 / `POST /api/photos` |
+
+หมายเหตุ: ระบบปัจจุบันไม่ตรวจชนิดและขนาดของไฟล์ที่อัปโหลด **(ข้อจำกัดของระบบปัจจุบัน)**
+
+##### ตารางที่ 3.14 Use Case แก้ไข/ลบภาพถ่ายของตนเอง (Manage Own Photos)
+
+| Use Case Title | แก้ไข/ลบภาพถ่ายของตนเอง (Manage Own Photos) |
+| :--- | :--- |
+| Use Case ID | UC-12 |
+| Primary Actor | สมาชิก (Member) ที่เป็นเจ้าของภาพ |
+| Stakeholder | สมาชิกคนอื่นที่แสดงความคิดเห็นหรือกดถูกใจภาพนั้น |
+| Pre-condition | เข้าสู่ระบบแล้ว และเป็นเจ้าของภาพ |
+| Post-condition | คำบรรยายภาพถูกแก้ไข หรือภาพถูกลบพร้อมไฟล์ ความคิดเห็น และการกดถูกใจ |
+| Main Flow | **แก้ไขคำบรรยาย**<br>1. สมาชิกกดปุ่ม Edit ที่ภาพของตนเองในหน้าฟีดหรือหน้า History<br>2. ระบบแสดงกล่องข้อความพร้อมคำบรรยายเดิม<br>3. สมาชิกแก้คำบรรยายแล้วกด OK<br>4. ระบบส่งคำขอไปที่ `PUT /api/photos/:id`<br>5. เซิร์ฟเวอร์ตรวจว่าผู้ส่งคำขอเป็นเจ้าของภาพหรือเป็นผู้ดูแลระบบ<br>6. เซิร์ฟเวอร์บันทึกคำบรรยายใหม่<br>7. ระบบโหลดรายการใหม่และแสดงคำบรรยายที่แก้ไขแล้ว |
+| Alternative Flow | **ลบภาพ (จากหน้า History)**<br>1. สมาชิกกดปุ่ม Delete ที่ภาพของตนเอง<br>2. ระบบถามยืนยัน "Delete this photo? This cannot be undone."<br>3. ระบบส่งคำขอไปที่ `DELETE /api/photos/:id`<br>4. เซิร์ฟเวอร์ตรวจสิทธิ์เหมือนขั้นที่ 5<br>5. เซิร์ฟเวอร์ลบข้อมูลภาพ (ความคิดเห็นและการกดถูกใจถูกลบตาม) และลบไฟล์ภาพ<br>6. ระบบโหลดรายการใหม่ |
+| Exceptional Flow ที่ 1 | สมาชิกกด Cancel เว้นว่าง หรือไม่ได้เปลี่ยนคำบรรยาย (ขั้นที่ 3): ระบบไม่ส่งคำขอ |
+| Exceptional Flow ที่ 2 | ไม่พบภาพ หรือไม่มีสิทธิ์ (ขั้นที่ 5): เซิร์ฟเวอร์ตอบ 404 หรือ 403 ระบบแสดง "Failed: ..." |
+| Sequence Diagram / API | ภาพที่ 3.29 / `PUT /api/photos/:id`, `DELETE /api/photos/:id` |
+
+##### ตารางที่ 3.15 Use Case กดถูกใจ/ยกเลิกถูกใจ (Like / Unlike)
+
+| Use Case Title | กดถูกใจ/ยกเลิกถูกใจ (Like / Unlike) |
+| :--- | :--- |
+| Use Case ID | UC-13 |
+| Primary Actor | สมาชิก (Member) |
+| Stakeholder | สมาชิกเจ้าของภาพ |
+| Pre-condition | เข้าสู่ระบบแล้ว |
+| Post-condition | มีหรือไม่มีรายการในตาราง `photo_likes` และยอด `photos.likes` เปลี่ยนตาม |
+| Main Flow | 1. สมาชิกคลิกปุ่ม Like ที่ภาพในหน้าฟีด<br>2. ระบบตรวจว่าเข้าสู่ระบบแล้ว<br>3. ระบบส่งรหัสภาพและชื่อผู้ใช้ไปที่ `POST /api/photos/:id/like`<br>4. เซิร์ฟเวอร์ตรวจว่าผู้ใช้เคยกดถูกใจภาพนี้หรือไม่<br>5. ถ้ายังไม่เคย เซิร์ฟเวอร์บันทึกการกดถูกใจและเพิ่มยอด 1<br>6. ถ้าเคยกดแล้ว เซิร์ฟเวอร์ลบการกดถูกใจและลดยอด 1 (ไม่ต่ำกว่า 0)<br>7. เซิร์ฟเวอร์ส่งยอดล่าสุดและสถานะการถูกใจกลับ<br>8. ระบบอัปเดตตัวเลขและสีของปุ่มโดยไม่โหลดหน้าใหม่ |
+| Alternative Flow | – |
+| Exceptional Flow ที่ 1 | ยังไม่ได้เข้าสู่ระบบ (ขั้นที่ 2): ระบบแสดง "Please login to like photos!" และไม่ส่งคำขอ |
+| Exceptional Flow ที่ 2 | กดถูกใจในหน้ารายละเอียดภาพ: หน้าเว็บไม่ได้ส่งชื่อผู้ใช้ไปด้วย เซิร์ฟเวอร์ตอบ 401 "Login required" และยอดไม่เปลี่ยน **(ข้อจำกัดของระบบปัจจุบัน: บั๊กใน `photo.js`)** |
+| Sequence Diagram / API | ภาพที่ 3.30 / `POST /api/photos/:id/like` |
+
+##### ตารางที่ 3.16 Use Case แสดงและจัดการความคิดเห็นในภาพ (Photo Comments)
+
+| Use Case Title | แสดงและจัดการความคิดเห็นในภาพ (Photo Comments) |
+| :--- | :--- |
+| Use Case ID | UC-14 |
+| Primary Actor | สมาชิก (Member) |
+| Stakeholder | สมาชิกเจ้าของภาพ และเจ้าของความคิดเห็นที่ถูกตอบกลับ |
+| Pre-condition | เข้าสู่ระบบแล้ว และอยู่ในหน้ารายละเอียดภาพ (UC-04) |
+| Post-condition | ความคิดเห็นถูกเพิ่ม แก้ไข หรือลบในตาราง `comments` |
+| Main Flow | **แสดงความคิดเห็น**<br>1. สมาชิกพิมพ์ข้อความในช่อง "Write a comment..."<br>2. สมาชิกกด Post Comment<br>3. ระบบตรวจว่าข้อความไม่ว่าง<br>4. ระบบส่งข้อมูลไปที่ `POST /api/photos/:id/comments`<br>5. เซิร์ฟเวอร์บันทึกความคิดเห็น<br>6. ระบบโหลดหน้ารายละเอียดใหม่และแสดงความคิดเห็นใหม่ |
+| Alternative Flow | **ก. ตอบกลับความคิดเห็น:** ก่อนขั้นที่ 1 สมาชิกกด Reply ใต้ความคิดเห็นเดิม ระบบแสดง "Replying to @username" และส่งรหัสความคิดเห็นเดิม (`parentId`) ไปด้วยในขั้นที่ 4 ความคิดเห็นใหม่จะแสดงซ้อนใต้ความคิดเห็นเดิม (กด ✕ เพื่อยกเลิกการตอบกลับ)<br>**ข. แก้ไขความคิดเห็นของตนเอง:** กด Edit → กรอกข้อความใหม่ → ระบบส่ง `PUT /api/comments/:id` → เซิร์ฟเวอร์ตรวจว่าเป็นเจ้าของหรือผู้ดูแลระบบ → บันทึก → โหลดหน้าใหม่<br>**ค. ลบความคิดเห็นของตนเอง:** กด Delete → ยืนยัน "Delete this comment?" → ระบบส่ง `DELETE /api/comments/:id` → ตรวจสิทธิ์ → ลบ → โหลดหน้าใหม่ |
+| Exceptional Flow ที่ 1 | ข้อความว่าง (ขั้นที่ 3): ระบบไม่ส่งข้อมูล |
+| Exceptional Flow ที่ 2 | ไม่พบความคิดเห็น หรือไม่มีสิทธิ์แก้ไข/ลบ (ทางเลือก ข และ ค): เซิร์ฟเวอร์ตอบ 404 หรือ 403 ระบบแสดง "Failed: ..." |
+| Exceptional Flow ที่ 3 | ส่งความคิดเห็นไม่สำเร็จ (ขั้นที่ 4): ระบบแสดง "Failed to post comment" |
+| Sequence Diagram / API | ภาพที่ 3.31 / `POST /api/photos/:id/comments`, `PUT /api/comments/:id`, `DELETE /api/comments/:id` |
+
+หมายเหตุ: เมื่อลบความคิดเห็นหลัก ความคิดเห็นที่ตอบกลับยังค้างอยู่ในฐานข้อมูล **(ข้อจำกัดของระบบปัจจุบัน)**
+
+##### ตารางที่ 3.17 Use Case ตั้งและจัดการกระทู้ (Manage Topics)
+
+| Use Case Title | ตั้งและจัดการกระทู้ (Manage Topics) |
+| :--- | :--- |
+| Use Case ID | UC-15 |
+| Primary Actor | สมาชิก (Member) |
+| Stakeholder | สมาชิกคนอื่นที่ตอบกระทู้ |
+| Pre-condition | เข้าสู่ระบบแล้ว (สำหรับแก้ไขหรือลบ ต้องเป็นผู้ตั้งกระทู้) |
+| Post-condition | กระทู้ถูกเพิ่ม แก้ไขหัวข้อ หรือถูกลบพร้อมคำตอบทั้งหมด |
+| Main Flow | **ตั้งกระทู้**<br>1. สมาชิกกด + Create Topic ในหน้า Board<br>2. ระบบตรวจว่าเข้าสู่ระบบแล้ว<br>3. ระบบแสดงกล่อง "Enter Topic Title:"<br>4. สมาชิกพิมพ์หัวข้อแล้วกด OK<br>5. ระบบส่งข้อมูลไปที่ `POST /api/topics` โดยกำหนดหมวดหมู่เป็น General<br>6. เซิร์ฟเวอร์บันทึกกระทู้ใหม่<br>7. ระบบโหลดรายการกระทู้ใหม่ |
+| Alternative Flow | **ก. แก้ไขหัวข้อ (หน้า Board, หน้ากระทู้ หรือ History):** กด Edit → กรอกหัวข้อใหม่ → ระบบส่ง `PUT /api/topics/:id` → เซิร์ฟเวอร์ตรวจว่าเป็นผู้ตั้งหรือผู้ดูแลระบบ → บันทึก → โหลดใหม่<br>**ข. ลบกระทู้ (หน้า Board หรือ History):** กด Delete → ยืนยัน "Delete this topic?" → ระบบส่ง `DELETE /api/topics/:id` → ตรวจสิทธิ์ → ลบกระทู้และคำตอบทั้งหมด → โหลดใหม่ |
+| Exceptional Flow ที่ 1 | ยังไม่ได้เข้าสู่ระบบ (ขั้นที่ 2): ระบบแสดง "Please login to create a topic." และพาไปหน้าเข้าสู่ระบบ |
+| Exceptional Flow ที่ 2 | สมาชิกกด Cancel หรือเว้นว่าง (ขั้นที่ 4): ระบบไม่ส่งคำขอ |
+| Exceptional Flow ที่ 3 | ไม่พบกระทู้ หรือไม่มีสิทธิ์ (ทางเลือก ก และ ข): เซิร์ฟเวอร์ตอบ 404 หรือ 403 ระบบแสดง "Failed: ..." |
+| Sequence Diagram / API | ภาพที่ 3.32 / `POST /api/topics`, `PUT /api/topics/:id`, `DELETE /api/topics/:id` |
+
+หมายเหตุ: กระทู้มีเฉพาะหัวข้อ ไม่มีช่องเนื้อหา การพูดคุยเกิดในคำตอบ (UC-16)
+
+##### ตารางที่ 3.18 Use Case ตอบและจัดการคำตอบในกระทู้ (Topic Replies)
+
+| Use Case Title | ตอบและจัดการคำตอบในกระทู้ (Topic Replies) |
+| :--- | :--- |
+| Use Case ID | UC-16 |
+| Primary Actor | สมาชิก (Member) |
+| Stakeholder | สมาชิกผู้ตั้งกระทู้ |
+| Pre-condition | เข้าสู่ระบบแล้ว และอยู่ในหน้ากระทู้ (UC-06) |
+| Post-condition | คำตอบถูกเพิ่ม แก้ไข หรือลบ และจำนวนคำตอบ (`replies`) ของกระทู้เปลี่ยนตาม |
+| Main Flow | **ตอบกระทู้**<br>1. สมาชิกพิมพ์คำตอบในฟอร์มท้ายกระทู้<br>2. สมาชิกกด Post<br>3. ระบบตรวจว่าเข้าสู่ระบบแล้ว<br>4. ระบบส่งข้อมูลไปที่ `POST /api/topics/:id/comments`<br>5. เซิร์ฟเวอร์บันทึกคำตอบ และเพิ่มจำนวนคำตอบของกระทู้ 1<br>6. ระบบแสดงคำตอบใหม่ต่อท้ายกระทู้ |
+| Alternative Flow | **ก. แก้ไขคำตอบของตนเอง:** กด Edit → กรอกข้อความใหม่ → ระบบส่ง `PUT /api/topic-comments/:id` → เซิร์ฟเวอร์ตรวจว่าเป็นเจ้าของหรือผู้ดูแลระบบ → บันทึก → โหลดใหม่<br>**ข. ลบคำตอบของตนเอง:** กด Delete → ยืนยัน "Are you sure you want to delete this comment?" → ระบบส่ง `DELETE /api/topic-comments/:id` → ตรวจสิทธิ์ → ลบ และลดจำนวนคำตอบ 1 → โหลดใหม่ |
+| Exceptional Flow ที่ 1 | ยังไม่ได้เข้าสู่ระบบ (ขั้นที่ 3): ระบบแสดง "Please login to comment." และพาไปหน้าเข้าสู่ระบบ |
+| Exceptional Flow ที่ 2 | ไม่พบคำตอบ หรือไม่มีสิทธิ์ (ทางเลือก ก และ ข): เซิร์ฟเวอร์ตอบ 404 หรือ 403 ระบบแสดง "Failed: ..." |
+| Sequence Diagram / API | ภาพที่ 3.33 / `POST /api/topics/:id/comments`, `PUT /api/topic-comments/:id`, `DELETE /api/topic-comments/:id` |
+
+##### ตารางที่ 3.19 Use Case สร้างและจัดการกิจกรรม (Manage Events)
+
+| Use Case Title | สร้างและจัดการกิจกรรม (Manage Events) |
+| :--- | :--- |
+| Use Case ID | UC-17 |
+| Primary Actor | สมาชิก (Member) |
+| Stakeholder | สมาชิกคนอื่นที่สนใจเข้าร่วมกิจกรรม |
+| Pre-condition | เข้าสู่ระบบแล้ว (สำหรับแก้ไขหรือลบ ต้องเป็นผู้สร้างกิจกรรม) |
+| Post-condition | กิจกรรมถูกเพิ่ม แก้ไข หรือลบ พร้อมไฟล์โปสเตอร์ใน `uploads/` |
+| Main Flow | **สร้างกิจกรรม**<br>1. สมาชิกกด Create Event ในหน้า Events<br>2. ระบบตรวจว่าเข้าสู่ระบบแล้ว และแสดงฟอร์ม ได้แก่ ภาพโปสเตอร์ (บังคับ) ชื่อกิจกรรม รายละเอียด วันและเวลา สถานที่ และลิงก์เพิ่มเติม<br>3. สมาชิกกรอกข้อมูล ระบบแสดงป้ายวันที่ตัวอย่างตามวันที่ที่เลือก<br>4. สมาชิกกดยืนยัน<br>5. ระบบส่งข้อมูลแบบ FormData ไปที่ `POST /api/events`<br>6. เซิร์ฟเวอร์บันทึกไฟล์โปสเตอร์ลง `uploads/`<br>7. เซิร์ฟเวอร์บันทึกข้อมูลกิจกรรม<br>8. ระบบพาไปหน้า Events |
+| Alternative Flow | **ก. แก้ไขกิจกรรม:** กด Edit Event (หน้ารายละเอียดหรือหน้ารายการ) → ระบบเปิดฟอร์มเดิมพร้อมข้อมูลปัจจุบัน (โปสเตอร์ไม่บังคับ) → แก้ไขแล้วกดยืนยัน → ระบบส่ง `PUT /api/events/:id` → เซิร์ฟเวอร์ตรวจว่าเป็นผู้สร้างหรือผู้ดูแลระบบ → บันทึก (เปลี่ยนโปสเตอร์เมื่อเลือกไฟล์ใหม่) → พาไปหน้า Events<br>**ข. ลบกิจกรรม (หน้ารายการ):** กด Delete → ยืนยัน "Are you sure you want to delete this event?" → ระบบส่ง `DELETE /api/events/:id` → ตรวจสิทธิ์ → ลบข้อมูลและไฟล์โปสเตอร์ → โหลดรายการใหม่ |
+| Exceptional Flow ที่ 1 | ไม่ได้แนบโปสเตอร์ (ขั้นที่ 4): browser ไม่ให้ส่งฟอร์ม (ช่องบังคับ) และถ้าส่งมาถึงเซิร์ฟเวอร์จะตอบ 400 "Event poster required" |
+| Exceptional Flow ที่ 2 | ไม่พบกิจกรรม หรือไม่มีสิทธิ์ (ทางเลือก ก และ ข): เซิร์ฟเวอร์ตอบ 404 หรือ 403 ระบบแสดง "Failed: ..." และกรณีเปิดฟอร์มแก้ไขแล้วไม่พบกิจกรรม ระบบแสดง "Event not found" แล้วพากลับหน้า Events |
+| Exceptional Flow ที่ 3 | เชื่อมต่อเซิร์ฟเวอร์ไม่ได้: ระบบแสดง "Error connecting to server." |
+| Sequence Diagram / API | ภาพที่ 3.34 / `POST /api/events`, `PUT /api/events/:id`, `DELETE /api/events/:id` |
+
+หมายเหตุ: ระบบปัจจุบันไม่ตรวจว่าวันจัดกิจกรรมเป็นวันในอดีต และไม่ลบไฟล์โปสเตอร์เก่าเมื่อเปลี่ยนโปสเตอร์ **(ข้อจำกัดของระบบปัจจุบัน)**
+
+##### ตารางที่ 3.20 Use Case ดูประวัติผลงานของตนเอง (View History)
+
+| Use Case Title | ดูประวัติผลงานของตนเอง (View History) |
+| :--- | :--- |
+| Use Case ID | UC-18 |
+| Primary Actor | สมาชิก (Member) |
+| Stakeholder | – |
+| Pre-condition | เข้าสู่ระบบแล้ว |
+| Post-condition | – |
+| Main Flow | 1. สมาชิกคลิก History ในแถบเมนู<br>2. ระบบตรวจว่าเข้าสู่ระบบแล้ว<br>3. ระบบดึงกระทู้ (`GET /api/topics?username=`) และภาพ (`GET /api/photos?username=`) ของสมาชิกพร้อมกัน<br>4. ระบบรวมเป็นรายการเดียวและเรียงจากใหม่ไปเก่า<br>5. ระบบแสดงตาราง ได้แก่ ประเภท (Topic/Photo) หัวข้อหรือคำบรรยาย สถิติ (กระทู้: จำนวนคำตอบและยอดเข้าชม, ภาพ: ยอดถูกใจและจำนวนความคิดเห็น) และปุ่ม Edit/Delete<br>6. สมาชิกเลือกแก้ไขหรือลบรายการ (UC-12, UC-15) |
+| Alternative Flow | ขั้นที่ 5: สมาชิกพิมพ์ในช่องค้นหา ระบบกรองรายการตามหัวข้อหรือคำบรรยายที่ browser |
+| Exceptional Flow ที่ 1 | ยังไม่ได้เข้าสู่ระบบ (ขั้นที่ 2): ระบบแสดง "Please login to view your history." พร้อมลิงก์ไปหน้าเข้าสู่ระบบ |
+| Exceptional Flow ที่ 2 | ยังไม่มีผลงาน (ขั้นที่ 5): ระบบแสดง "No items found." |
+| Sequence Diagram / API | ภาพที่ 3.35 / `GET /api/topics?username=`, `GET /api/photos?username=` |
+
+##### ตารางที่ 3.21 Use Case ดูแดชบอร์ดผู้ดูแลระบบ (Admin Dashboard)
+
+| Use Case Title | ดูแดชบอร์ดผู้ดูแลระบบ (Admin Dashboard) |
+| :--- | :--- |
+| Use Case ID | UC-19 |
+| Primary Actor | ผู้ดูแลระบบ (Admin) |
+| Stakeholder | ผู้ดูแลระบบสูงสุด (Super Admin) |
+| Pre-condition | เข้าสู่ระบบด้วยบัญชีบทบาท admin |
+| Post-condition | – |
+| Main Flow | 1. ผู้ดูแลระบบคลิก Admin ในแถบเมนู (แสดงเฉพาะบทบาท admin)<br>2. ระบบตรวจว่าเข้าสู่ระบบแล้วและบทบาทเป็น admin<br>3. ระบบดึงสถิติ (`GET /api/admin/stats`) และรายชื่อผู้ใช้ (`GET /api/users`) พร้อมกัน<br>4. ระบบแสดงการ์ดสถิติ 3 ใบ ได้แก่ Total Users, Total Photos และ Topics<br>5. ระบบแสดงตารางผู้ใช้ ได้แก่ ID, ชื่อ (@username), Role และปุ่มคำสั่ง ปุ่ม Ban/Unban แสดงทุกแถวยกเว้น Super Admin และตนเอง ส่วนปุ่ม Make/Revoke Admin และ Delete แสดงเฉพาะเมื่อผู้ใช้งานคือ Super Admin<br>6. ผู้ดูแลระบบเลือกคำสั่งจากตาราง (UC-20, UC-22, UC-23) |
+| Alternative Flow | ขั้นที่ 5: ผู้ดูแลระบบพิมพ์ในช่อง "Search users" ระบบกรองตารางตามชื่อหรือ username ที่ browser |
+| Exceptional Flow ที่ 1 | ยังไม่ได้เข้าสู่ระบบ (ขั้นที่ 2): ระบบพาไปหน้าเข้าสู่ระบบ |
+| Exceptional Flow ที่ 2 | บทบาทไม่ใช่ admin (ขั้นที่ 2): ระบบแสดง "Access Denied. Admins only." และพากลับหน้าฟีด |
+| Exceptional Flow ที่ 3 | โหลดข้อมูลไม่สำเร็จ (ขั้นที่ 3): ระบบแสดง "Failed to load admin data." |
+| Sequence Diagram / API | ภาพที่ 3.36 / `GET /api/admin/stats`, `GET /api/users` |
+
+หมายเหตุ: การตรวจบทบาทในขั้นที่ 2 ทำที่ browser เท่านั้น API ทั้งสองไม่ได้ตรวจสิทธิ์ที่เซิร์ฟเวอร์ **(ข้อจำกัดของระบบปัจจุบัน)**
+
+##### ตารางที่ 3.22 Use Case ระงับ/ยกเลิกระงับผู้ใช้ (Ban / Unban)
+
+| Use Case Title | ระงับ/ยกเลิกระงับผู้ใช้ (Ban / Unban) |
+| :--- | :--- |
+| Use Case ID | UC-20 |
+| Primary Actor | ผู้ดูแลระบบ (Admin) |
+| Stakeholder | สมาชิกที่ถูกระงับ |
+| Pre-condition | อยู่ในหน้าแดชบอร์ดผู้ดูแลระบบ (UC-19) |
+| Post-condition | สถานะ `is_banned` ของผู้ใช้เป้าหมายสลับค่า ผู้ใช้ที่ถูกระงับเข้าสู่ระบบใหม่ไม่ได้ (UC-02 Exceptional Flow ที่ 2) |
+| Main Flow | 1. ผู้ดูแลระบบกดปุ่ม Ban (หรือ Unban) ที่แถวของผู้ใช้<br>2. ระบบถามยืนยัน "Ban user @username?" (หรือ "Unban user @username?")<br>3. ระบบส่งคำขอไปที่ `PUT /api/users/:username/ban`<br>4. เซิร์ฟเวอร์ตรวจว่าผู้ส่งคำขอมีบทบาท admin<br>5. เซิร์ฟเวอร์ตรวจว่าผู้ใช้เป้าหมายไม่ใช่ Super Admin<br>6. เซิร์ฟเวอร์สลับสถานะการถูกระงับของผู้ใช้เป้าหมาย<br>7. ระบบโหลดแดชบอร์ดใหม่ ปุ่มเปลี่ยนเป็น Unban (หรือ Ban) |
+| Alternative Flow | – |
+| Exceptional Flow ที่ 1 | ผู้ส่งคำขอไม่ใช่ admin (ขั้นที่ 4): เซิร์ฟเวอร์ตอบ 403 "Unauthorized" |
+| Exceptional Flow ที่ 2 | ผู้ใช้เป้าหมายเป็น Super Admin (ขั้นที่ 5): เซิร์ฟเวอร์ตอบ 403 "Cannot ban Superb Admin." |
+| Exceptional Flow ที่ 3 | ไม่พบผู้ใช้เป้าหมาย (ขั้นที่ 6): เซิร์ฟเวอร์ตอบ 404 "User not found" |
+| Sequence Diagram / API | ภาพที่ 3.37 / `PUT /api/users/:username/ban` |
+
+หมายเหตุ: ผู้ใช้ที่ล็อกอินค้างอยู่ก่อนถูกระงับยังใช้งานต่อได้ เพราะระบบตรวจสถานะเฉพาะตอนเข้าสู่ระบบ **(ข้อจำกัดของระบบปัจจุบัน)**
+
+##### ตารางที่ 3.23 Use Case ดูแลเนื้อหาของผู้อื่น (Moderate Content)
+
+| Use Case Title | ดูแลเนื้อหาของผู้อื่น (Moderate Content) |
+| :--- | :--- |
+| Use Case ID | UC-21 |
+| Primary Actor | ผู้ดูแลระบบ (Admin) |
+| Stakeholder | สมาชิกเจ้าของเนื้อหา |
+| Pre-condition | เข้าสู่ระบบด้วยบัญชีบทบาท admin |
+| Post-condition | เนื้อหาที่ไม่เหมาะสมถูกแก้ไขหรือลบ (รวมไฟล์ภาพหรือโปสเตอร์เมื่อลบ) |
+| Main Flow | 1. ผู้ดูแลระบบเปิดหน้าที่มีเนื้อหาของผู้อื่น<br>2. ระบบแสดงปุ่ม Edit/Delete บนเนื้อหาทุกชิ้น ได้แก่ ภาพ (หน้าฟีด: Edit และ Delete (Admin)), ความคิดเห็นในภาพ (หน้ารายละเอียดภาพ), กระทู้ (หน้า Board และหน้ากระทู้), คำตอบในกระทู้ (หน้ากระทู้) และกิจกรรม (หน้า Events และหน้ารายละเอียดกิจกรรม)<br>3. ผู้ดูแลระบบเลือกแก้ไขหรือลบ และยืนยัน<br>4. ระบบส่งคำขอไปที่ API แก้ไข/ลบของเนื้อหานั้น พร้อมชื่อผู้ใช้ของผู้ดูแลระบบ<br>5. เซิร์ฟเวอร์ตรวจพบว่าผู้ส่งคำขอมีบทบาท admin จึงอนุญาตแม้ไม่ใช่เจ้าของ<br>6. เซิร์ฟเวอร์แก้ไขหรือลบเนื้อหา (ลบไฟล์ภาพหรือโปสเตอร์เมื่อลบภาพหรือกิจกรรม)<br>7. ระบบโหลดหน้าใหม่ |
+| Alternative Flow | – |
+| Exceptional Flow ที่ 1 | ไม่พบเนื้อหา (เช่น ถูกลบไปแล้ว) (ขั้นที่ 5): เซิร์ฟเวอร์ตอบ 404 ระบบแสดง "Failed: ..." |
+| Exceptional Flow ที่ 2 | ผู้ดูแลระบบกด Cancel ในกล่องยืนยัน (ขั้นที่ 3): ระบบไม่ส่งคำขอ |
+| Sequence Diagram / API | ภาพที่ 3.38 / API แก้ไข/ลบของ UC-12, UC-14, UC-15, UC-16 และ UC-17 |
+
+##### ตารางที่ 3.24 Use Case เปลี่ยนบทบาทผู้ใช้ (Change Role)
+
+| Use Case Title | เปลี่ยนบทบาทผู้ใช้ (Change Role) |
+| :--- | :--- |
+| Use Case ID | UC-22 |
+| Primary Actor | ผู้ดูแลระบบสูงสุด (Super Admin) |
+| Stakeholder | ผู้ใช้ที่ถูกเปลี่ยนบทบาท |
+| Pre-condition | เข้าสู่ระบบด้วยบัญชี Super Admin และอยู่ในหน้าแดชบอร์ด (UC-19) |
+| Post-condition | บทบาท (`role`) ของผู้ใช้เป้าหมายเปลี่ยนระหว่าง user และ admin |
+| Main Flow | 1. Super Admin กดปุ่ม Make Admin (หรือ Revoke Admin) ที่แถวของผู้ใช้<br>2. ระบบถามยืนยันการเปลี่ยนบทบาท<br>3. ระบบส่งบทบาทใหม่ไปที่ `PUT /api/users/:username/role`<br>4. เซิร์ฟเวอร์ตรวจว่าผู้ส่งคำขอคือบัญชี Super Admin ที่กำหนดไว้ในโค้ด<br>5. เซิร์ฟเวอร์ตรวจว่าผู้ส่งคำขอมีบทบาท admin ในฐานข้อมูล<br>6. เซิร์ฟเวอร์บันทึกบทบาทใหม่<br>7. ระบบโหลดแดชบอร์ดใหม่และแสดงบทบาทที่เปลี่ยนแล้ว |
+| Alternative Flow | – |
+| Exceptional Flow ที่ 1 | ผู้ส่งคำขอไม่ใช่ Super Admin (ขั้นที่ 4): เซิร์ฟเวอร์ตอบ 403 "Unauthorized: Only Superb Admin can change roles." |
+| Exceptional Flow ที่ 2 | ข้อมูลไม่ครบ (ขั้นที่ 3): เซิร์ฟเวอร์ตอบ 400 "Missing parameters" |
+| Sequence Diagram / API | ภาพที่ 3.39 / `PUT /api/users/:username/role` |
+
+หมายเหตุ: เซิร์ฟเวอร์ไม่ได้ตรวจว่าผู้ใช้เป้าหมายเป็น Super Admin เอง มีเพียงหน้าเว็บที่ไม่แสดงปุ่มในแถวของตนเอง **(ข้อจำกัดของระบบปัจจุบัน)**
+
+##### ตารางที่ 3.25 Use Case ลบบัญชีผู้ใช้ (Delete User)
+
+| Use Case Title | ลบบัญชีผู้ใช้ (Delete User) |
+| :--- | :--- |
+| Use Case ID | UC-23 |
+| Primary Actor | ผู้ดูแลระบบสูงสุด (Super Admin) |
+| Stakeholder | ผู้ใช้ที่ถูกลบบัญชี |
+| Pre-condition | เข้าสู่ระบบด้วยบัญชี Super Admin และอยู่ในหน้าแดชบอร์ด (UC-19) |
+| Post-condition | บัญชีถูกลบจากตาราง `users` และกิจกรรมที่ผู้ใช้สร้างถูกลบตาม |
+| Main Flow | 1. Super Admin กดปุ่ม Delete ที่แถวของผู้ใช้<br>2. ระบบถามยืนยัน "Are you sure you want to PERMANENTLY DELETE user @username? This cannot be undone."<br>3. ระบบส่งคำขอไปที่ `DELETE /api/users/:username`<br>4. เซิร์ฟเวอร์ตรวจว่าผู้ส่งคำขอคือบัญชี Super Admin<br>5. เซิร์ฟเวอร์ตรวจว่าบัญชีเป้าหมายไม่ใช่ Super Admin เอง<br>6. เซิร์ฟเวอร์ลบบัญชี (กิจกรรมของผู้ใช้ถูกลบตาม)<br>7. ระบบแสดง "User deleted successfully." และโหลดแดชบอร์ดใหม่ |
+| Alternative Flow | – |
+| Exceptional Flow ที่ 1 | ผู้ส่งคำขอไม่ใช่ Super Admin (ขั้นที่ 4): เซิร์ฟเวอร์ตอบ 403 "Unauthorized: Only Superb Admin can delete users." |
+| Exceptional Flow ที่ 2 | พยายามลบบัญชีตนเอง (ขั้นที่ 5): เซิร์ฟเวอร์ตอบ 400 "Cannot delete yourself." |
+| Exceptional Flow ที่ 3 | ไม่พบผู้ใช้เป้าหมาย (ขั้นที่ 6): เซิร์ฟเวอร์ตอบ 404 "User not found" |
+| Exceptional Flow ที่ 4 | ผู้ใช้เป้าหมายยังมีภาพถ่ายอยู่ (ขั้นที่ 6): ฐานข้อมูลปฏิเสธการลบเพราะ Foreign Key ของ `photos.user_id` ไม่มี CASCADE เซิร์ฟเวอร์ตอบ 500 ระบบแสดง "Failed: ..." **(ข้อจำกัดของระบบปัจจุบัน)** |
+| Sequence Diagram / API | ภาพที่ 3.40 / `DELETE /api/users/:username` |
+
+หมายเหตุ: เมื่อลบสำเร็จ ความคิดเห็น การกดถูกใจ กระทู้ และคำตอบที่อ้างด้วยชื่อผู้ใช้ยังค้างอยู่ในฐานข้อมูล **(ข้อจำกัดของระบบปัจจุบัน)**
 
 ---
 
