@@ -28,26 +28,30 @@ async function initSearch() {
         }
 
         container.innerHTML = '<div class="grid-layout">' + photos.map(photo => {
+            const gearText = [photo.camera, photo.lens].filter(Boolean).join(' + ');
             const gearInfo = (photo.camera || photo.lens)
                 ? `<div style="margin-top: 5px; font-size: 0.8rem; color: var(--text-muted); display: flex; align-items: center; gap: 4px;">
                      <span style="opacity: 0.7;">📷</span>
-                     <span>${[photo.camera, photo.lens].filter(Boolean).join(' + ')}</span>
+                     <span>${escapeHtml(gearText)}</span>
                    </div>`
                 : '';
 
+            const safeCaption = escapeHtml(photo.caption);
+            const photoLink = `photo.html?id=${encodeURIComponent(photo.id)}`;
+
             return `
                 <div class="card" style="padding: 0; overflow: hidden; break-inside: avoid; margin-bottom: 20px;">
-                     <a href="photo.html?id=${photo.id}" style="display: block;">
-                        <img src="${photo.url}" alt="${photo.caption}" style="width: 100%; display: block;">
+                     <a href="${photoLink}" style="display: block;">
+                        <img src="${safeUrl(photo.url)}" alt="${safeCaption}" style="width: 100%; display: block;">
                     </a>
                     <div style="padding: 15px;">
-                        <a href="photo.html?id=${photo.id}" style="text-decoration: none; color: inherit;">
-                            <p style="font-weight: 500; margin-bottom: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${photo.caption}</p>
+                        <a href="${photoLink}" style="text-decoration: none; color: inherit;">
+                            <p style="font-weight: 500; margin-bottom: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${safeCaption}</p>
                         </a>
                         ${gearInfo}
                         <div style="margin-top: 10px; display: flex; align-items: center; gap: 8px;">
-                            <img src="${photo.authorAvatar}" style="width: 20px; height: 20px; border-radius: 50%;">
-                            <span style="font-size: 0.85rem; color: var(--text-muted);">${photo.authorName}</span>
+                            <img src="${safeUrl(photo.authorAvatar, 'https://ui-avatars.com/api/?background=random')}" style="width: 20px; height: 20px; border-radius: 50%;">
+                            <span style="font-size: 0.85rem; color: var(--text-muted);">${escapeHtml(photo.authorName)}</span>
                         </div>
                     </div>
                 </div>

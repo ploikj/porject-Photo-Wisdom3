@@ -5,21 +5,28 @@
 class AuthManager {
     constructor() {
         this.currentUserKey = 'pc_current_user';
+        this.tokenKey = 'pc_auth_token';
     }
 
     async login(username, password) {
         const result = await api.login(username, password);
         if (result.success) {
-            this.setCurrentUser(result.user);
+            this.setCurrentUser(result.user, result.token);
             return { success: true, user: result.user };
         }
         return result;
     }
 
-    logout() {
-        localStorage.removeItem('user_token'); // If we had one
+    async logout() {
+        try {
+            await fetch('/api/logout', { method: 'POST' });
+        } catch (e) {
+            // Ignore network error during logout cleanup
+        }
+        localStorage.removeItem('user_token');
         localStorage.removeItem('user');
-        localStorage.removeItem(this.currentUserKey); // Added to clear the current user
+        localStorage.removeItem(this.currentUserKey);
+        localStorage.removeItem(this.tokenKey);
         window.location.href = 'login.html';
     }
 
@@ -39,7 +46,7 @@ class AuthManager {
 
             const res = await api.googleAuth(userData);
             if (res.success) {
-                this.setCurrentUser(res.user);
+                this.setCurrentUser(res.user, res.token);
                 return { success: true };
             } else {
                 return { success: false, message: res.message };
@@ -50,8 +57,15 @@ class AuthManager {
         }
     }
 
-    setCurrentUser(user) { // Renamed from setSession
+    setCurrentUser(user, token) {
         localStorage.setItem(this.currentUserKey, JSON.stringify(user));
+        if (token) {
+            localStorage.setItem(this.tokenKey, token);
+        }
+    }
+
+    getToken() {
+        return localStorage.getItem(this.tokenKey);
     }
 
     getCurrentUser() {
@@ -59,26 +73,15 @@ class AuthManager {
     }
 
     isAuthenticated() {
-        return !!this.getCurrentUser();
+        return !!this.getCurrentUser() && !!this.getToken();
     }
 
     requireAuth() {
         if (!this.isAuthenticated()) {
+            localStorage.removeItem(this.currentUserKey);
+            localStorage.removeItem(this.tokenKey);
             window.location.href = 'login.html';
         }
-    }
-
-    // Dev Helper: Force Login (Mocking the API for Quick Switch in prototype)
-    // Note: In real backend, we'd need a token. For this "Prototype V2", we fake it by setting session manually 
-    // strictly for the UI to update, assuming the user exists on server.
-    async devLoginAs(role) {
-        // Simple mock for the dev toolbar
-        const devUsers = {
-            'admin': { id: 'admin_001', username: 'admin', role: 'admin', name: 'System Admin', avatar: 'https://ui-avatars.com/api/?name=Admin&background=6366f1&color=fff' },
-            'user': { id: 'user_001', username: 'alice', role: 'user', name: 'Alice Photographer', avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=150&q=80' }
-        };
-        this.setCurrentUser(devUsers[role]);
-        window.location.reload();
     }
 }
 

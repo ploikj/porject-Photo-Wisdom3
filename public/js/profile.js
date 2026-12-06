@@ -23,8 +23,7 @@ async function renderProfile() {
     // Let's just find the user from the list for now.
 
     try {
-        const users = await api.getUsers();
-        const profile = users.find(u => u.username === targetUsername);
+        const profile = await api.getUserProfile(targetUsername);
 
         if (!profile) {
             alert('User not found');
@@ -44,14 +43,22 @@ async function renderProfile() {
 
         // 2. Render Bio
         const bioEl = document.getElementById('profile-bio');
-        bioEl.innerHTML = profile.bio ? `<p>${profile.bio}</p>` : '<p class="text-muted">No bio yet.</p>';
+        bioEl.innerHTML = '';
+        const bioParagraph = document.createElement('p');
+        if (profile.bio) {
+            bioParagraph.textContent = profile.bio;
+        } else {
+            bioParagraph.className = 'text-muted';
+            bioParagraph.textContent = 'No bio yet.';
+        }
+        bioEl.appendChild(bioParagraph);
 
         // 3. Render Gear
         const gearContainer = document.getElementById('profile-gear-container');
         gearContainer.innerHTML = '';
         if (profile.camera_gear || profile.lens_gear) {
-            if (profile.camera_gear) gearContainer.innerHTML += `<span class="gear-tag">📷 ${profile.camera_gear}</span>`;
-            if (profile.lens_gear) gearContainer.innerHTML += `<span class="gear-tag">⭕ ${profile.lens_gear}</span>`;
+            if (profile.camera_gear) gearContainer.innerHTML += `<span class="gear-tag">📷 ${escapeHtml(profile.camera_gear)}</span>`;
+            if (profile.lens_gear) gearContainer.innerHTML += `<span class="gear-tag">⭕ ${escapeHtml(profile.lens_gear)}</span>`;
         } else {
             gearContainer.innerHTML = '<span class="text-muted" style="font-size:0.9rem;">No gear listed.</span>';
         }
@@ -66,13 +73,19 @@ async function renderProfile() {
         const socialContainer = document.getElementById('social-links-container');
         socialContainer.innerHTML = '';
         if (profile.facebook) {
-            socialContainer.innerHTML += `<a href="${profile.facebook}" target="_blank" class="social-btn facebook"><span>📘</span> Facebook</a>`;
+            const fbUrl = safeUrl(profile.facebook);
+            if (fbUrl) {
+                socialContainer.innerHTML += `<a href="${fbUrl}" target="_blank" rel="noopener noreferrer" class="social-btn facebook"><span>📘</span> Facebook</a>`;
+            }
         }
         if (profile.instagram) {
-            let igUrl = profile.instagram.startsWith('http') ? profile.instagram : `https://instagram.com/${profile.instagram.replace('@', '')}`;
-            socialContainer.innerHTML += `<a href="${igUrl}" target="_blank" class="social-btn instagram"><span>📸</span> Instagram</a>`;
+            let igRaw = profile.instagram.startsWith('http') ? profile.instagram : `https://instagram.com/${profile.instagram.replace('@', '')}`;
+            const igUrl = safeUrl(igRaw);
+            if (igUrl) {
+                socialContainer.innerHTML += `<a href="${igUrl}" target="_blank" rel="noopener noreferrer" class="social-btn instagram"><span>📸</span> Instagram</a>`;
+            }
         }
-        if (!profile.facebook && !profile.instagram) {
+        if (!socialContainer.innerHTML) {
             socialContainer.innerHTML = '<span class="text-muted" style="font-size:0.9rem;">No social links.</span>';
         }
 
@@ -106,11 +119,11 @@ async function renderUserPhotos(username) {
         }
 
         grid.innerHTML = photos.map(photo => `
-            <div class="photo-item" onclick="window.location.href='photo.html?id=${photo.id}'">
-                <img src="${photo.url}" loading="lazy">
+            <div class="photo-item" data-id="${escapeHtml(photo.id)}" onclick="window.location.href='photo.html?id=' + encodeURIComponent(this.dataset.id)">
+                <img src="${safeUrl(photo.url)}" loading="lazy">
                 <div class="photo-overlay">
-                    <p style="color: white; font-weight: 600; margin: 0;">${photo.caption || 'Untitled'}</p>
-                    <small style="color: rgba(255,255,255,0.8);">❤️ ${photo.likes}</small>
+                    <p style="color: white; font-weight: 600; margin: 0;">${escapeHtml(photo.caption || 'Untitled')}</p>
+                    <small style="color: rgba(255,255,255,0.8);">❤️ ${escapeHtml(photo.likes)}</small>
                 </div>
             </div>
         `).join('');

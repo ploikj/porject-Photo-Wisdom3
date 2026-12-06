@@ -5,16 +5,29 @@ const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
 const mysql = require('mysql2/promise');
+const crypto = require('crypto');
 
 const app = express();
 const PORT = 3000;
+const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-// Middleware
-app.use(cors());
-app.use(bodyParser.json());
-app.use(express.static(path.join(__dirname, 'public')));
-app.use(express.static(path.join(__dirname, 'views')));
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// Load .env if present (without overriding existing environment variables)
+const envPath = path.join(__dirname, '.env');
+if (fs.existsSync(envPath)) {
+    fs.readFileSync(envPath, 'utf8').split(/\r?\n/).forEach(line => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) return;
+        const eqIdx = trimmed.indexOf('=');
+        if (eqIdx === -1) return;
+        const key = trimmed.slice(0, eqIdx).trim();
+        const val = trimmed.slice(eqIdx + 1).trim();
+        if (process.env[key] === undefined) {
+            process.env[key] = val;
+        }
+    });
+}
+
+const SUPERB_ADMIN = process.env.SUPERB_ADMIN_USERNAME || 'admin';
 
 // --- MySQL Connection Pool (Lazy Init) ---
 let pool;
@@ -28,6 +41,178 @@ const DB_CONFIG = {
     connectionLimit: 10,
     multipleStatements: true
 };
+
+const AUTH_SECRET = process.env.AUTH_SECRET || crypto
+    .createHash('sha256')
+    .update(`${DB_CONFIG.database}:photo-wisdom-auth-secret`)
+    .digest('hex');
+
+function sanitizeUser(user) {
+    if (!user) return null;
+    const { password, email, google_id, ...safeUser } = user;
+    return safeUser;
+}
+
+function signAuthToken(user) {
+    const payload = Buffer.from(JSON.stringify({
+        id: user.id,
+        username: user.username,
+        exp: Date.now() + TOKEN_TTL_MS
+    })).toString('base64url');
+    const signature = crypto.createHmac('sha256', AUTH_SECRET).update(payload).digest('base64url');
+    return `${payload}.${signature}`;
+}
+
+function verifyAuthToken(token) {
+    if (!token || typeof token !== 'string') return null;
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+
+    const [payload, signature] = parts;
+    const expectedSig = crypto.createHmac('sha256', AUTH_SECRET).update(payload).digest('base64url');
+    const sigBuf = Buffer.from(signature);
+    const expectedBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+        return null;
+    }
+
+    try {
+        const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+        if (!decoded || !decoded.username || !decoded.exp || decoded.exp < Date.now()) {
+            return null;
+        }
+        return decoded;
+    } catch {
+        return null;
+    }
+}
+
+function parseCookies(cookieHeader) {
+    const cookies = {};
+    if (!cookieHeader) return cookies;
+    cookieHeader.split(';').forEach(part => {
+        const idx = part.indexOf('=');
+        if (idx === -1) return;
+        const key = part.slice(0, idx).trim();
+        const val = part.slice(idx + 1).trim();
+        try {
+            cookies[key] = decodeURIComponent(val);
+        } catch {
+            cookies[key] = val;
+        }
+    });
+    return cookies;
+}
+
+function extractToken(req) {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+        return authHeader.slice(7).trim();
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    return cookies.pc_token || null;
+}
+
+function setAuthCookie(res, token) {
+    const maxAgeSec = Math.floor(TOKEN_TTL_MS / 1000);
+    res.setHeader('Set-Cookie', `pc_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`);
+}
+
+function clearAuthCookie(res) {
+    res.setHeader('Set-Cookie', 'pc_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+}
+
+async function authenticateRequest(req) {
+    const token = extractToken(req);
+    const decoded = verifyAuthToken(token);
+    if (!decoded) {
+        return { status: 401, message: 'Authentication required' };
+    }
+    if (!pool) {
+        return { status: 503, message: 'Database not ready' };
+    }
+
+    const [users] = await pool.query(
+        'SELECT id, username, name, role, avatar, is_banned FROM users WHERE username = ?',
+        [decoded.username]
+    );
+    if (users.length === 0) {
+        return { status: 401, message: 'User not found' };
+    }
+
+    const user = users[0];
+    if (user.is_banned) {
+        return { status: 403, banned: true, message: 'Your account has been banned.' };
+    }
+
+    return { user };
+}
+
+async function requireAuth(req, res, next) {
+    try {
+        const result = await authenticateRequest(req);
+        if (result.status) {
+            return res.status(result.status).json({
+                success: false,
+                banned: !!result.banned,
+                message: result.message
+            });
+        }
+        req.authUser = result.user;
+        next();
+    } catch (e) {
+        res.status(500).json({ success: false, message: e.message });
+    }
+}
+
+async function requireAdmin(req, res, next) {
+    try {
+        const result = await authenticateRequest(req);
+        if (result.status) {
+            return res.status(result.status).json({
+                success: false,
+                banned: !!result.banned,
+                message: result.message
+            });
+        }
+        if (result.user.role !== 'admin') {
+            return res.status(403).json({ success: false, message: 'Unauthorized: Admins only' });
+        }
+        req.authUser = result.user;
+        next();
+    } catch (e) {
+        res.status(500).json({ success: false, message: e.message });
+    }
+}
+
+async function requireAdminPage(req, res, next) {
+    try {
+        const result = await authenticateRequest(req);
+        if (result.status === 401) {
+            return res.redirect('/login.html');
+        }
+        if (result.status) {
+            return res.status(result.status).send(result.message);
+        }
+        if (result.user.role !== 'admin') {
+            return res.status(403).send('Access Denied: Admins only.');
+        }
+        req.authUser = result.user;
+        next();
+    } catch (e) {
+        res.status(500).send('Server error');
+    }
+}
+
+// Middleware
+app.use(cors());
+app.use(bodyParser.json());
+app.get(['/admin-dashboard', '/admin-dashboard.html'], requireAdminPage, (req, res) => {
+    res.sendFile(path.join(__dirname, 'views', 'admin-dashboard.html'));
+});
+app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'views')));
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 async function initDB() {
     let retries = 5;
@@ -120,7 +305,6 @@ app.get('/upload', (req, res) => res.sendFile(path.join(__dirname, 'views', 'upl
 app.get('/login', (req, res) => res.sendFile(path.join(__dirname, 'views', 'login.html')));
 app.get('/profile', (req, res) => res.sendFile(path.join(__dirname, 'views', 'profile.html')));
 app.get('/board', (req, res) => res.sendFile(path.join(__dirname, 'views', 'board.html')));
-app.get('/admin-dashboard', (req, res) => res.sendFile(path.join(__dirname, 'views', 'admin-dashboard.html')));
 app.get('/search', (req, res) => res.sendFile(path.join(__dirname, 'views', 'search.html')));
 app.get('/photo', (req, res) => res.sendFile(path.join(__dirname, 'views', 'photo.html')));
 app.get('/events', (req, res) => res.sendFile(path.join(__dirname, 'views', 'events.html')));
@@ -136,10 +320,12 @@ app.post('/api/login', async (req, res) => {
         const [rows] = await pool.query('SELECT * FROM users WHERE username = ? AND password = ?', [username, password]);
         if (rows.length > 0) {
             if (rows[0].is_banned) {
-                return res.status(403).json({ success: false, message: 'Your account has been banned.' });
+                return res.status(403).json({ success: false, banned: true, message: 'Your account has been banned.' });
             }
-            const { password, ...user } = rows[0];
-            res.json({ success: true, user });
+            const user = sanitizeUser(rows[0]);
+            const token = signAuthToken(user);
+            setAuthCookie(res, token);
+            res.json({ success: true, user, token });
         } else {
             res.status(401).json({ success: false, message: 'Invalid credentials' });
         }
@@ -148,33 +334,50 @@ app.post('/api/login', async (req, res) => {
     }
 });
 
+// Logout
+app.post('/api/logout', (req, res) => {
+    clearAuthCookie(res);
+    res.json({ success: true });
+});
+
 // Google Login (Prototype)
 app.post('/api/auth/google', async (req, res) => {
     const { username, email, name, avatar, google_id } = req.body;
 
     try {
-        // Check if user exists (by google_id if we had it, or username/email)
-        const [rows] = await pool.query('SELECT * FROM users WHERE username = ?', [username]);
+        const [rows] = await pool.query(
+            'SELECT * FROM users WHERE (email IS NOT NULL AND email = ?) OR (google_id IS NOT NULL AND google_id = ?) OR username = ?',
+            [email || null, google_id || null, username]
+        );
 
         let user;
         if (rows.length > 0) {
-            // User exists, login them
-            if (rows[0].is_banned) return res.status(403).json({ success: false, message: 'Banned' });
+            if (rows[0].is_banned) {
+                return res.status(403).json({ success: false, banned: true, message: 'Your account has been banned.' });
+            }
             user = rows[0];
-
-            // Optional: Update avatar if it's the UI avatar default? 
-            // Let's keep existing user data to avoid overwriting changes.
         } else {
-            // Register new user automatically
+            let finalUsername = username;
+            let counter = 1;
+            while (true) {
+                const [check] = await pool.query('SELECT id FROM users WHERE username = ?', [finalUsername]);
+                if (check.length === 0) break;
+                finalUsername = `${username}_${counter}`;
+                counter++;
+            }
+
+            const placeholderPassword = crypto.randomBytes(16).toString('hex');
             const [result] = await pool.query(
-                'INSERT INTO users (username, password, name, role, avatar) VALUES (?, ?, ?, ?, ?)',
-                [username, 'google_auth', name, 'user', avatar]
+                'INSERT INTO users (username, password, name, avatar, email, google_id, role) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                [finalUsername, placeholderPassword, name, avatar, email || null, google_id || null, 'user']
             );
-            user = { id: result.insertId, username, name, role: 'user', avatar };
+            user = { id: result.insertId, username: finalUsername, name, role: 'user', avatar, is_banned: 0 };
         }
 
-        const { password, ...safeUser } = user;
-        res.json({ success: true, user: safeUser });
+        const safeUser = sanitizeUser(user);
+        const token = signAuthToken(safeUser);
+        setAuthCookie(res, token);
+        res.json({ success: true, user: safeUser, token });
     } catch (e) {
         res.status(500).json({ success: false, message: e.message });
     }
@@ -262,18 +465,15 @@ app.get('/api/photos', async (req, res) => {
 });
 
 // Create Photo (Upload)
-app.post('/api/photos', upload.single('photo'), async (req, res) => {
-    const { caption, username, camera, lens } = req.body;
+app.post('/api/photos', requireAuth, upload.single('photo'), async (req, res) => {
+    const { caption, camera, lens } = req.body;
     if (!req.file) return res.status(400).json({ success: false, message: 'No file' });
 
     try {
-        const [users] = await pool.query('SELECT id FROM users WHERE username = ?', [username]);
-        if (users.length === 0) return res.status(401).json({ success: false, message: 'User not found' });
-
-        const userId = users[0].id;
+        const userId = req.authUser.id;
         const url = '/uploads/' + req.file.filename;
 
-        const [result] = await pool.query(
+        await pool.query(
             'INSERT INTO photos (user_id, url, caption, camera, lens) VALUES (?, ?, ?, ?, ?)',
             [userId, url, caption, camera || null, lens || null]
         );
@@ -318,15 +518,13 @@ app.get('/api/photos/:id', async (req, res) => {
 });
 
 // Add Comment
-app.post('/api/photos/:id/comments', async (req, res) => {
-    const { text, user, parentId } = req.body;
+app.post('/api/photos/:id/comments', requireAuth, async (req, res) => {
+    const { text, parentId } = req.body;
     try {
         await pool.query(
             'INSERT INTO comments (photo_id, username, text, parent_id) VALUES (?, ?, ?, ?)',
-            [req.params.id, user, text, parentId || null]
+            [req.params.id, req.authUser.username, text, parentId || null]
         );
-        // Return updated comments?
-        // Simple success
         res.json({ success: true });
     } catch (e) {
         res.status(500).json({ success: false, message: e.message });
@@ -334,9 +532,8 @@ app.post('/api/photos/:id/comments', async (req, res) => {
 });
 
 // Like Photo (Toggle)
-app.post('/api/photos/:id/like', async (req, res) => {
-    const { username } = req.body;
-    if (!username) return res.status(401).json({ success: false, message: 'Login required' });
+app.post('/api/photos/:id/like', requireAuth, async (req, res) => {
+    const username = req.authUser.username;
 
     try {
         // Check if already liked
@@ -362,25 +559,19 @@ app.post('/api/photos/:id/like', async (req, res) => {
 });
 
 // Delete Photo
-app.delete('/api/photos/:id', async (req, res) => {
-    const { username } = req.body; // Authenticated user
+app.delete('/api/photos/:id', requireAuth, async (req, res) => {
     try {
         // Check ownership
         const [photos] = await pool.query('SELECT user_id, url FROM photos WHERE id = ?', [req.params.id]);
         if (photos.length === 0) return res.status(404).json({ success: false, message: 'Photo not found' });
 
-        const [users] = await pool.query('SELECT id, role, username FROM users WHERE username = ?', [username]);
-        if (users.length === 0) return res.status(401).json({ success: false, message: 'User not found' });
-
         const photo = photos[0];
-        const user = users[0];
+        const user = req.authUser;
 
         if (user.role !== 'admin' && user.id !== photo.user_id) {
             return res.status(403).json({ success: false, message: 'Unauthorized' });
         }
 
-        // Delete (Cascade handles comments if set, but let's be safe or rely on FK ON DELETE CASCADE)
-        // Our schema definition had ON DELETE CASCADE for comments.
         await pool.query('DELETE FROM photos WHERE id = ?', [req.params.id]);
 
         // Delete file
@@ -398,17 +589,14 @@ app.delete('/api/photos/:id', async (req, res) => {
 });
 
 // Update Photo (Edit Caption)
-app.put('/api/photos/:id', async (req, res) => {
-    const { username, caption } = req.body;
+app.put('/api/photos/:id', requireAuth, async (req, res) => {
+    const { caption } = req.body;
     try {
         const [photos] = await pool.query('SELECT user_id FROM photos WHERE id = ?', [req.params.id]);
         if (photos.length === 0) return res.status(404).json({ success: false, message: 'Photo not found' });
 
-        const [users] = await pool.query('SELECT id, role FROM users WHERE username = ?', [username]);
-        if (users.length === 0) return res.status(401).json({ success: false, message: 'User not found' });
-
         const photo = photos[0];
-        const user = users[0];
+        const user = req.authUser;
 
         if (user.role !== 'admin' && user.id !== photo.user_id) {
             return res.status(403).json({ success: false, message: 'Unauthorized' });
@@ -452,10 +640,13 @@ app.get('/api/topics', async (req, res) => {
 });
 
 // Create Topic
-app.post('/api/topics', async (req, res) => {
-    const { title, category, username } = req.body;
+app.post('/api/topics', requireAuth, async (req, res) => {
+    const { title, category } = req.body;
     try {
-        await pool.query('INSERT INTO topics (title, author_username, category) VALUES (?, ?, ?)', [title, username, category || 'General']);
+        await pool.query(
+            'INSERT INTO topics (title, author_username, category) VALUES (?, ?, ?)',
+            [title, req.authUser.username, category || 'General']
+        );
         res.json({ success: true });
     } catch (e) {
         res.status(500).json({ success: false, message: e.message });
@@ -463,19 +654,15 @@ app.post('/api/topics', async (req, res) => {
 });
 
 // Delete Topic
-app.delete('/api/topics/:id', async (req, res) => {
-    const { username } = req.body;
+app.delete('/api/topics/:id', requireAuth, async (req, res) => {
     try {
         const [topics] = await pool.query('SELECT author_username FROM topics WHERE id = ?', [req.params.id]);
         if (topics.length === 0) return res.status(404).json({ success: false, message: 'Topic not found' });
 
-        const [users] = await pool.query('SELECT role FROM users WHERE username = ?', [username]);
-        if (users.length === 0) return res.status(401).json({ success: false, message: 'User not found' });
-
         const topic = topics[0];
-        const user = users[0];
+        const user = req.authUser;
 
-        if (user.role !== 'admin' && topic.author_username !== username) {
+        if (user.role !== 'admin' && topic.author_username !== user.username) {
             return res.status(403).json({ success: false, message: 'Unauthorized' });
         }
 
@@ -487,75 +674,22 @@ app.delete('/api/topics/:id', async (req, res) => {
 });
 
 // Update Topic
-app.put('/api/topics/:id', async (req, res) => {
-    const { username, title } = req.body;
+app.put('/api/topics/:id', requireAuth, async (req, res) => {
+    const { title } = req.body;
     try {
         const [topics] = await pool.query('SELECT author_username FROM topics WHERE id = ?', [req.params.id]);
         if (topics.length === 0) return res.status(404).json({ success: false, message: 'Topic not found' });
 
-        const [users] = await pool.query('SELECT role FROM users WHERE username = ?', [username]);
-        if (users.length === 0) return res.status(401).json({ success: false, message: 'User not found' });
-
         const topic = topics[0];
-        const user = users[0];
+        const user = req.authUser;
 
-        if (user.role !== 'admin' && topic.author_username !== username) {
+        if (user.role !== 'admin' && topic.author_username !== user.username) {
             return res.status(403).json({ success: false, message: 'Unauthorized' });
         }
 
         await pool.query('UPDATE topics SET title = ? WHERE id = ?', [title, req.params.id]);
         res.json({ success: true });
     } catch (e) {
-        res.status(500).json({ success: false, message: e.message });
-    }
-});
-
-// Google Auth
-app.post('/api/auth/google', async (req, res) => {
-    const { username, email, name, avatar, google_id } = req.body;
-
-    try {
-        // 1. Check if user exists by email or google_id
-        const [existingUsers] = await pool.query(
-            'SELECT * FROM users WHERE email = ? OR google_id = ?',
-            [email, google_id]
-        );
-
-        if (existingUsers.length > 0) {
-            // User exists - Login
-            const user = existingUsers[0];
-
-            // Optional: Update avatar/name from Google if they changed
-            // await pool.query('UPDATE users SET avatar = ? WHERE id = ?', [avatar, user.id]);
-
-            return res.json({ success: true, user });
-        } else {
-            // User does not exist - Register
-            // Handle username collision: if 'alice' exists, try 'alice_1', 'alice_2'...
-            let finalUsername = username;
-            let counter = 1;
-            while (true) {
-                const [check] = await pool.query('SELECT id FROM users WHERE username = ?', [finalUsername]);
-                if (check.length === 0) break;
-                finalUsername = `${username}_${counter}`;
-                counter++;
-            }
-
-            // Create new user (Password is random/placeholder since they use Google)
-            const placeholderPassword = Math.random().toString(36).slice(-8);
-
-            await pool.query(
-                'INSERT INTO users (username, password, name, avatar, email, google_id, role) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                [finalUsername, placeholderPassword, name, avatar, email, google_id, 'user']
-            );
-
-            // Fetch the new user to return
-            const [newUser] = await pool.query('SELECT * FROM users WHERE username = ?', [finalUsername]);
-
-            return res.json({ success: true, user: newUser[0] });
-        }
-    } catch (e) {
-        console.error("Google Auth Error:", e);
         res.status(500).json({ success: false, message: e.message });
     }
 });
@@ -598,10 +732,13 @@ app.get('/api/topics/:id/comments', async (req, res) => {
 });
 
 // Add Topic Comment
-app.post('/api/topics/:id/comments', async (req, res) => {
-    const { username, text } = req.body;
+app.post('/api/topics/:id/comments', requireAuth, async (req, res) => {
+    const { text } = req.body;
     try {
-        await pool.query('INSERT INTO topic_comments (topic_id, username, text) VALUES (?, ?, ?)', [req.params.id, username, text]);
+        await pool.query(
+            'INSERT INTO topic_comments (topic_id, username, text) VALUES (?, ?, ?)',
+            [req.params.id, req.authUser.username, text]
+        );
 
         // Update replies count
         await pool.query('UPDATE topics SET replies = replies + 1 WHERE id = ?', [req.params.id]);
@@ -630,15 +767,12 @@ app.get('/api/events', async (req, res) => {
 });
 
 // Create Event
-app.post('/api/events', upload.single('image'), async (req, res) => {
-    const { title, description, event_date, location, username, link_url } = req.body;
+app.post('/api/events', requireAuth, upload.single('image'), async (req, res) => {
+    const { title, description, event_date, location, link_url } = req.body;
     if (!req.file) return res.status(400).json({ success: false, message: 'Event poster required' });
 
     try {
-        const [users] = await pool.query('SELECT id FROM users WHERE username = ?', [username]);
-        if (users.length === 0) return res.status(401).json({ success: false, message: 'User not found' });
-
-        const userId = users[0].id;
+        const userId = req.authUser.id;
         const imageUrl = '/uploads/' + req.file.filename;
 
         await pool.query(
@@ -670,18 +804,15 @@ app.get('/api/events/:id', async (req, res) => {
 });
 
 // Update Event
-app.put('/api/events/:id', upload.single('image'), async (req, res) => {
-    const { title, description, event_date, location, username, link_url } = req.body;
+app.put('/api/events/:id', requireAuth, upload.single('image'), async (req, res) => {
+    const { title, description, event_date, location, link_url } = req.body;
     try {
         // Check ownership
         const [events] = await pool.query('SELECT user_id, image_url FROM events WHERE id = ?', [req.params.id]);
         if (events.length === 0) return res.status(404).json({ success: false, message: 'Event not found' });
 
         const event = events[0];
-        const [users] = await pool.query('SELECT id, role FROM users WHERE username = ?', [username]);
-        if (users.length === 0) return res.status(401).json({ success: false, message: 'User not found' });
-
-        const user = users[0];
+        const user = req.authUser;
         if (user.role !== 'admin' && user.id !== event.user_id) {
             return res.status(403).json({ success: false, message: 'Unauthorized' });
         }
@@ -703,19 +834,12 @@ app.put('/api/events/:id', upload.single('image'), async (req, res) => {
 });
 
 // Delete Event
-app.delete('/api/events/:id', async (req, res) => {
-    const { username } = req.body;
-    console.log(`[DELETE] Request to delete event ID: ${req.params.id} by user: ${username}`);
+app.delete('/api/events/:id', requireAuth, async (req, res) => {
     try {
         const [events] = await pool.query('SELECT user_id, image_url FROM events WHERE id = ?', [req.params.id]);
-        console.log(`[DELETE] Found events:`, events);
-
         if (events.length === 0) return res.status(404).json({ success: false, message: 'Event not found' });
 
-        const [users] = await pool.query('SELECT id, role FROM users WHERE username = ?', [username]);
-        if (users.length === 0) return res.status(401).json({ success: false, message: 'User not found' });
-
-        const user = users[0];
+        const user = req.authUser;
         const event = events[0];
 
         if (user.role !== 'admin' && user.id !== event.user_id) {
@@ -733,13 +857,12 @@ app.delete('/api/events/:id', async (req, res) => {
         }
         res.json({ success: true, message: 'Event deleted' });
     } catch (e) {
-        console.error('[DELETE] Error:', e);
         res.status(500).json({ success: false, message: e.message });
     }
 });
 
-// Stats
-app.get('/api/admin/stats', async (req, res) => {
+// Stats (Admin only)
+app.get('/api/admin/stats', requireAdmin, async (req, res) => {
     try {
         const [u] = await pool.query('SELECT COUNT(*) as c FROM users');
         const [p] = await pool.query('SELECT COUNT(*) as c FROM photos');
@@ -747,41 +870,50 @@ app.get('/api/admin/stats', async (req, res) => {
         res.json({
             userCount: u[0].c,
             photoCount: p[0].c,
-            topicCount: t[0].c
+            topicCount: t[0].c,
+            superbAdminUsername: SUPERB_ADMIN
         });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
 });
 
-// Users
-app.get('/api/users', async (req, res) => {
+// Users (Admin only - omits password, email, google_id)
+app.get('/api/users', requireAdmin, async (req, res) => {
     try {
-        const [rows] = await pool.query('SELECT * FROM users');
-        res.json(rows.map(({ password, ...u }) => u));
+        const [rows] = await pool.query(
+            'SELECT id, username, name, role, avatar, bio, facebook, instagram, camera_gear, lens_gear, is_open_for_work, is_banned, created_at FROM users'
+        );
+        res.json(rows);
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
 });
 
+// Get Single User Profile (Authenticated - omits password, email, google_id)
+app.get('/api/users/:username', requireAuth, async (req, res) => {
+    try {
+        const [rows] = await pool.query(
+            'SELECT id, username, name, role, avatar, bio, facebook, instagram, camera_gear, lens_gear, is_open_for_work, is_banned, created_at FROM users WHERE username = ?',
+            [req.params.username]
+        );
+        if (rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'User not found' });
+        }
+        res.json(rows[0]);
+    } catch (e) {
+        res.status(500).json({ success: false, message: e.message });
+    }
+});
+
 
 // Update User Profile (Supports Avatar)
-app.put('/api/users/:username', upload.single('avatar'), async (req, res) => {
-    const { username: requester, bio, facebook, instagram, camera_gear, lens_gear, is_open_for_work } = req.body;
-
-    // Check auth
-    console.log('[DEBUG] Update Profile Request. Body:', req.body, 'File:', req.file);
-    if (!requester) {
-        console.error('[DEBUG] Login required check failed. Requester:', requester);
-        return res.status(401).json({ success: false, message: 'Login required' });
-    }
+app.put('/api/users/:username', requireAuth, upload.single('avatar'), async (req, res) => {
+    const { bio, facebook, instagram, camera_gear, lens_gear, is_open_for_work } = req.body;
 
     try {
-        const [users] = await pool.query('SELECT role, avatar FROM users WHERE username = ?', [requester]);
-        if (users.length === 0) return res.status(401).json({ success: false, message: 'User not found' });
-
         // Allow if admin or same user
-        if (users[0].role !== 'admin' && requester !== req.params.username) {
+        if (req.authUser.role !== 'admin' && req.authUser.username !== req.params.username) {
             return res.status(403).json({ success: false, message: 'Unauthorized' });
         }
 
@@ -817,31 +949,27 @@ app.put('/api/users/:username', upload.single('avatar'), async (req, res) => {
     }
 });
 
-// Update User Role (Admin only)
-app.put('/api/users/:username/role', async (req, res) => {
-    const { role, requesterUsername } = req.body;
+// Update User Role (Superb Admin only)
+app.put('/api/users/:username/role', requireAdmin, async (req, res) => {
+    const { role } = req.body;
 
-    if (!requesterUsername || !role) {
-        return res.status(400).json({ success: false, message: 'Missing parameters' });
+    if (!role || !['admin', 'user'].includes(role)) {
+        return res.status(400).json({ success: false, message: 'Invalid role parameter' });
     }
 
     try {
-        // Verify requester is SUPERB ADMIN
-        // specific username check for 'narathip.kh.66@ubu.ac.th'
-        const SUPERB_ADMIN = 'narathip.kh.66@ubu.ac.th';
-
-        if (requesterUsername !== SUPERB_ADMIN) {
+        if (req.authUser.username !== SUPERB_ADMIN) {
             return res.status(403).json({ success: false, message: 'Unauthorized: Only Superb Admin can change roles.' });
         }
 
-        // Verify requester is admin (double check in DB)
-        const [admins] = await pool.query('SELECT role FROM users WHERE username = ?', [requesterUsername]);
-        if (admins.length === 0 || admins[0].role !== 'admin') {
-            return res.status(403).json({ success: false, message: 'Unauthorized: Admins only' });
+        if (req.params.username === SUPERB_ADMIN) {
+            return res.status(403).json({ success: false, message: 'Cannot modify Superb Admin role.' });
         }
 
-        // Update target user
-        await pool.query('UPDATE users SET role = ? WHERE username = ?', [role, req.params.username]);
+        const [result] = await pool.query('UPDATE users SET role = ? WHERE username = ?', [role, req.params.username]);
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ success: false, message: 'User not found' });
+        }
 
         res.json({ success: true, message: `User promoted to ${role}` });
     } catch (e) {
@@ -851,17 +979,10 @@ app.put('/api/users/:username/role', async (req, res) => {
 
 
 // Delete User (Superb Admin only)
-app.delete('/api/users/:username', async (req, res) => {
-    const { requesterUsername } = req.body;
-    const SUPERB_ADMIN = 'narathip.kh.66@ubu.ac.th';
-
-    if (!requesterUsername) {
-        return res.status(400).json({ success: false, message: 'Missing parameters' });
-    }
-
+app.delete('/api/users/:username', requireAdmin, async (req, res) => {
     try {
         // 1. Verify Requestor is Superb Admin
-        if (requesterUsername !== SUPERB_ADMIN) {
+        if (req.authUser.username !== SUPERB_ADMIN) {
             return res.status(403).json({ success: false, message: 'Unauthorized: Only Superb Admin can delete users.' });
         }
 
@@ -884,20 +1005,14 @@ app.delete('/api/users/:username', async (req, res) => {
 });
 
 // Ban/Unban User
-app.put('/api/users/:username/ban', async (req, res) => {
-    const { requesterUsername } = req.body;
-    const SUPERB_ADMIN = 'narathip.kh.66@ubu.ac.th';
-
-    if (!requesterUsername) return res.status(400).json({ success: false, message: 'Missing parameters' });
-
+app.put('/api/users/:username/ban', requireAdmin, async (req, res) => {
     try {
-        const [admins] = await pool.query('SELECT role FROM users WHERE username = ?', [requesterUsername]);
-        if (admins.length === 0 || admins[0].role !== 'admin') {
-            return res.status(403).json({ success: false, message: 'Unauthorized' });
-        }
-
         if (req.params.username === SUPERB_ADMIN) {
             return res.status(403).json({ success: false, message: 'Cannot ban Superb Admin.' });
+        }
+
+        if (req.params.username === req.authUser.username) {
+            return res.status(400).json({ success: false, message: 'Cannot ban yourself.' });
         }
 
         const [users] = await pool.query('SELECT is_banned FROM users WHERE username = ?', [req.params.username]);
@@ -913,20 +1028,14 @@ app.put('/api/users/:username/ban', async (req, res) => {
     }
 });
 
-app.listen(PORT, () => {
-    console.log(`Server running at http://localhost:${PORT}`);
-});
 // Update Topic Comment
-app.put('/api/topic-comments/:id', async (req, res) => {
-    const { username, text } = req.body;
+app.put('/api/topic-comments/:id', requireAuth, async (req, res) => {
+    const { text } = req.body;
     try {
         const [comments] = await pool.query('SELECT username FROM topic_comments WHERE id = ?', [req.params.id]);
         if (comments.length === 0) return res.status(404).json({ success: false, message: 'Comment not found' });
 
-        const [users] = await pool.query('SELECT role FROM users WHERE username = ?', [username]);
-        if (users.length === 0) return res.status(401).json({ success: false, message: 'User not found' });
-
-        if (users[0].role !== 'admin' && comments[0].username !== username) {
+        if (req.authUser.role !== 'admin' && comments[0].username !== req.authUser.username) {
             return res.status(403).json({ success: false, message: 'Unauthorized' });
         }
 
@@ -938,16 +1047,13 @@ app.put('/api/topic-comments/:id', async (req, res) => {
 });
 
 // Update Photo Comment
-app.put('/api/comments/:id', async (req, res) => {
-    const { username, text } = req.body;
+app.put('/api/comments/:id', requireAuth, async (req, res) => {
+    const { text } = req.body;
     try {
         const [comments] = await pool.query('SELECT username FROM comments WHERE id = ?', [req.params.id]);
         if (comments.length === 0) return res.status(404).json({ success: false, message: 'Comment not found' });
 
-        const [users] = await pool.query('SELECT role FROM users WHERE username = ?', [username]);
-        if (users.length === 0) return res.status(401).json({ success: false, message: 'User not found' });
-
-        if (users[0].role !== 'admin' && comments[0].username !== username) {
+        if (req.authUser.role !== 'admin' && comments[0].username !== req.authUser.username) {
             return res.status(403).json({ success: false, message: 'Unauthorized' });
         }
 
@@ -959,16 +1065,12 @@ app.put('/api/comments/:id', async (req, res) => {
 });
 
 // Delete Topic Comment
-app.delete('/api/topic-comments/:id', async (req, res) => {
-    const { username } = req.body;
+app.delete('/api/topic-comments/:id', requireAuth, async (req, res) => {
     try {
         const [comments] = await pool.query('SELECT username, topic_id FROM topic_comments WHERE id = ?', [req.params.id]);
         if (comments.length === 0) return res.status(404).json({ success: false, message: 'Comment not found' });
 
-        const [users] = await pool.query('SELECT role FROM users WHERE username = ?', [username]);
-        if (users.length === 0) return res.status(401).json({ success: false, message: 'User not found' });
-
-        if (users[0].role !== 'admin' && comments[0].username !== username) {
+        if (req.authUser.role !== 'admin' && comments[0].username !== req.authUser.username) {
             return res.status(403).json({ success: false, message: 'Unauthorized' });
         }
 
@@ -984,16 +1086,12 @@ app.delete('/api/topic-comments/:id', async (req, res) => {
 });
 
 // Delete Photo Comment
-app.delete('/api/comments/:id', async (req, res) => {
-    const { username } = req.body;
+app.delete('/api/comments/:id', requireAuth, async (req, res) => {
     try {
         const [comments] = await pool.query('SELECT username FROM comments WHERE id = ?', [req.params.id]);
         if (comments.length === 0) return res.status(404).json({ success: false, message: 'Comment not found' });
 
-        const [users] = await pool.query('SELECT role FROM users WHERE username = ?', [username]);
-        if (users.length === 0) return res.status(401).json({ success: false, message: 'User not found' });
-
-        if (users[0].role !== 'admin' && comments[0].username !== username) {
+        if (req.authUser.role !== 'admin' && comments[0].username !== req.authUser.username) {
             return res.status(403).json({ success: false, message: 'Unauthorized' });
         }
 
@@ -1002,4 +1100,8 @@ app.delete('/api/comments/:id', async (req, res) => {
     } catch (e) {
         res.status(500).json({ success: false, message: e.message });
     }
+});
+
+app.listen(PORT, () => {
+    console.log(`Server running at http://localhost:${PORT}`);
 });

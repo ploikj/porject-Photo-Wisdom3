@@ -10,45 +10,48 @@ async function renderFeed() {
         const photos = await api.getPhotos();
 
         container.innerHTML = photos.map(photo => {
+            const safePhotoId = escapeHtml(photo.id);
+            const safeCaption = escapeHtml(photo.caption || '');
+            const gearText = [photo.camera, photo.lens].filter(Boolean).join(' + ');
             const gearInfo = (photo.camera || photo.lens)
                 ? `<div style="margin-top: 8px; font-size: 0.85rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px;">
                      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-                     <span>${[photo.camera, photo.lens].filter(Boolean).join(' + ')}</span>
+                     <span>${escapeHtml(gearText)}</span>
                    </div>`
                 : '';
 
             return `
                 <article class="card photo-card">
                     <div class="photo-header flex items-center gap-4" style="margin-bottom: 15px;">
-                        <img src="${photo.authorAvatar}" alt="${photo.authorUsername}" style="width: 40px; height: 40px; border-radius: 50%; object-fit: cover;">
+                        <img src="${safeUrl(photo.authorAvatar, 'https://ui-avatars.com/api/?background=random')}" alt="${escapeHtml(photo.authorUsername)}" style="width: 40px; height: 40px; border-radius: 50%; object-fit: cover;">
                         <div>
-                            <h4 style="margin: 0;">${photo.authorName}</h4>
-                            <span class="text-muted" style="font-size: 0.85rem;">@${photo.authorUsername} • ${new Date(photo.timestamp).toLocaleDateString()}</span>
+                            <h4 style="margin: 0;">${escapeHtml(photo.authorName)}</h4>
+                            <span class="text-muted" style="font-size: 0.85rem;">@${escapeHtml(photo.authorUsername)} • ${escapeHtml(new Date(photo.timestamp).toLocaleDateString())}</span>
                         </div>
                     </div>
                     
                     <div class="photo-content">
-                        <img src="${photo.url}" alt="${photo.caption}">
+                        <img src="${safeUrl(photo.url)}" alt="${safeCaption}">
                     </div>
 
                     <div class="photo-footer">
                         <div style="margin-bottom: 15px;">
-                            <p style="font-size: 1.1rem; margin-bottom: 5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: ellipsis;">${photo.caption}</p>
+                            <p style="font-size: 1.1rem; margin-bottom: 5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: ellipsis;">${safeCaption}</p>
                             ${gearInfo}
                         </div>
                         
                         <div class="actions flex gap-4">
-                            <button class="btn btn-outline btn-sm" onclick="toggleLike('${photo.id}')" id="like-btn-${photo.id}">
-                                ❤️ <span id="like-count-${photo.id}">${photo.likes}</span> Likes
+                            <button class="btn btn-outline btn-sm" data-id="${safePhotoId}" onclick="toggleLike(this.dataset.id)" id="like-btn-${safePhotoId}">
+                                ❤️ <span id="like-count-${safePhotoId}">${escapeHtml(photo.likes)}</span> Likes
                             </button>
-                            <a href="photo.html?id=${photo.id}" class="btn btn-outline btn-sm" style="text-decoration: none;">
-                                💬 ${photo.comments.length} Comments
+                            <a href="photo.html?id=${encodeURIComponent(photo.id)}" class="btn btn-outline btn-sm" style="text-decoration: none;">
+                                💬 ${escapeHtml(photo.comments.length)} Comments
                             </a>
                             ${(auth.getCurrentUser() && (auth.getCurrentUser().username === photo.authorUsername || auth.getCurrentUser().role === 'admin')) ?
-                    `<button class="btn btn-sm btn-outline" onclick="editPhotoFromFeed('${photo.id}', '${(photo.caption || '').replace(/'/g, "\\'")}')">Edit</button>` : ''
+                    `<button class="btn btn-sm btn-outline" data-id="${safePhotoId}" data-caption="${safeCaption}" onclick="editPhotoFromFeed(this.dataset.id, this.dataset.caption)">Edit</button>` : ''
                 }
                             ${(auth.getCurrentUser() && auth.getCurrentUser().role === 'admin') ?
-                    `<button class="btn btn-sm btn-outline" style="color: #ef4444; border-color: #ef4444;" onclick="deletePhotoFromFeed('${photo.id}')">Delete (Admin)</button>` : ''
+                    `<button class="btn btn-sm btn-outline" style="color: #ef4444; border-color: #ef4444;" data-id="${safePhotoId}" onclick="deletePhotoFromFeed(this.dataset.id)">Delete (Admin)</button>` : ''
                 }
                         </div>
                     </div>

@@ -4,14 +4,51 @@
 const API_BASE = '/api';
 
 class ApiClient {
+    async request(endpoint, options = {}) {
+        const headers = new Headers(options.headers || {});
+        const token = localStorage.getItem('pc_auth_token');
+        if (token && !headers.has('Authorization')) {
+            headers.set('Authorization', `Bearer ${token}`);
+        }
+        if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
+            headers.set('Content-Type', 'application/json');
+        }
+
+        const res = await fetch(`${API_BASE}${endpoint}`, {
+            ...options,
+            headers
+        });
+
+        let data = null;
+        try {
+            data = await res.json();
+        } catch {
+            data = null;
+        }
+
+        if (res.status === 403 && data && data.banned && endpoint !== '/login' && endpoint !== '/auth/google') {
+            localStorage.removeItem('pc_current_user');
+            localStorage.removeItem('pc_auth_token');
+            fetch(`${API_BASE}/logout`, { method: 'POST' }).catch(() => {});
+            alert(data.message || 'Your account has been banned.');
+            window.location.href = 'login.html';
+        } else if (res.status === 401 && endpoint !== '/login' && endpoint !== '/auth/google' && localStorage.getItem('pc_current_user')) {
+            localStorage.removeItem('pc_current_user');
+            localStorage.removeItem('pc_auth_token');
+            alert('Session expired. Please login again.');
+            window.location.href = 'login.html';
+        }
+
+        return { res, data };
+    }
+
     async login(username, password) {
         try {
-            const res = await fetch(`${API_BASE}/login`, {
+            const { data } = await this.request('/login', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ username, password })
             });
-            return await res.json();
+            return data || { success: false, message: 'Server error' };
         } catch (e) {
             console.error(e);
             return { success: false, message: 'Server error' };
@@ -20,12 +57,11 @@ class ApiClient {
 
     async googleAuth(userData) {
         try {
-            const res = await fetch(`${API_BASE}/auth/google`, {
+            const { data } = await this.request('/auth/google', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(userData)
             });
-            return await res.json();
+            return data || { success: false, message: 'Server error' };
         } catch (e) {
             console.error(e);
             return { success: false, message: 'Server error' };
@@ -34,12 +70,11 @@ class ApiClient {
 
     async register(username, password, name) {
         try {
-            const res = await fetch(`${API_BASE}/register`, {
+            const { data } = await this.request('/register', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ username, password, name })
             });
-            return await res.json();
+            return data || { success: false, message: 'Server error' };
         } catch (e) {
             console.error(e);
             return { success: false, message: 'Server error' };
@@ -47,235 +82,226 @@ class ApiClient {
     }
 
     async getPhotos(username) {
-        let url = `${API_BASE}/photos`;
-        if (username) url += `?username=${username}`;
-        const res = await fetch(url);
-        return await res.json();
+        let url = '/photos';
+        if (username) url += `?username=${encodeURIComponent(username)}`;
+        const { data } = await this.request(url);
+        return data;
     }
 
     async likePhoto(id, username) {
-        const res = await fetch(`${API_BASE}/photos/${id}/like`, {
+        const { data } = await this.request(`/photos/${encodeURIComponent(id)}/like`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username })
         });
-        return await res.json();
+        return data;
     }
 
     async getTopics(username) {
-        let url = `${API_BASE}/topics`;
+        let url = '/topics';
         if (username) {
-            url += `?username=${username}`;
+            url += `?username=${encodeURIComponent(username)}`;
         }
-        const res = await fetch(url);
-        return await res.json();
+        const { data } = await this.request(url);
+        return data;
     }
 
     async getAdminStats() {
-        const res = await fetch(`${API_BASE}/admin/stats`);
-        return await res.json();
+        const { res, data } = await this.request('/admin/stats');
+        if (!res.ok) throw new Error((data && data.message) || 'Failed to load admin stats');
+        return data;
     }
 
     async getUsers() {
-        const res = await fetch(`${API_BASE}/users`);
-        return await res.json();
+        const { res, data } = await this.request('/users');
+        if (!res.ok) throw new Error((data && data.message) || 'Failed to load users');
+        return data;
+    }
+
+    async getUserProfile(username) {
+        const { res, data } = await this.request(`/users/${encodeURIComponent(username)}`);
+        if (res.status === 404) return null;
+        if (!res.ok) throw new Error((data && data.message) || 'Failed to load user profile');
+        return data;
     }
 
     async getPhotoById(id) {
-        const res = await fetch(`${API_BASE}/photos/${id}`);
+        const { res, data } = await this.request(`/photos/${encodeURIComponent(id)}`);
         if (!res.ok) return null;
-        return await res.json();
+        return data;
     }
 
     async addComment(photoId, text, username, parentId = null) {
-        const res = await fetch(`${API_BASE}/photos/${photoId}/comments`, {
+        const { data } = await this.request(`/photos/${encodeURIComponent(photoId)}/comments`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ text, user: username, parentId })
         });
-        return await res.json();
+        return data;
     }
 
     // Upload with File (FormData)
     async uploadPhotoFile(formData) {
-        const res = await fetch(`${API_BASE}/photos`, {
+        const { data } = await this.request('/photos', {
             method: 'POST',
-            // No Content-Type header needed; fetch adds it with boundary for FormData
             body: formData
         });
-        return await res.json();
+        return data;
     }
 
     async deletePhoto(id, username) {
-        const res = await fetch(`${API_BASE}/photos/${id}`, {
+        const { data } = await this.request(`/photos/${encodeURIComponent(id)}`, {
             method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username })
         });
-        return await res.json();
+        return data;
     }
 
     async deleteTopic(id, username) {
-        const res = await fetch(`${API_BASE}/topics/${id}`, {
+        const { data } = await this.request(`/topics/${encodeURIComponent(id)}`, {
             method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username })
         });
-        return await res.json();
+        return data;
     }
 
     async updatePhoto(id, caption, username) {
-        const res = await fetch(`${API_BASE}/photos/${id}`, {
+        const { data } = await this.request(`/photos/${encodeURIComponent(id)}`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ caption, username })
         });
-        return await res.json();
+        return data;
     }
 
     async updateTopic(id, title, username) {
-        const res = await fetch(`${API_BASE}/topics/${id}`, {
+        const { data } = await this.request(`/topics/${encodeURIComponent(id)}`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ title, username })
         });
-        return await res.json();
+        return data;
     }
 
     async createTopic(title, category, username) {
-        const res = await fetch(`${API_BASE}/topics`, {
+        const { data } = await this.request('/topics', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ title, category, username })
         });
-        return await res.json();
+        return data;
     }
 
     async getTopicById(id) {
-        const res = await fetch(`${API_BASE}/topics/${id}`);
-        return await res.json();
+        const { res, data } = await this.request(`/topics/${encodeURIComponent(id)}`);
+        if (!res.ok) return null;
+        return data;
     }
 
     async getTopicComments(id) {
-        const res = await fetch(`${API_BASE}/topics/${id}/comments`);
-        return await res.json();
+        const { data } = await this.request(`/topics/${encodeURIComponent(id)}/comments`);
+        return data;
     }
 
     async addTopicComment(id, text, username) {
-        const res = await fetch(`${API_BASE}/topics/${id}/comments`, {
+        const { data } = await this.request(`/topics/${encodeURIComponent(id)}/comments`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ text, username })
         });
-        return await res.json();
+        return data;
     }
     async updateComment(id, text, username) {
-        const res = await fetch(`${API_BASE}/comments/${id}`, {
+        const { data } = await this.request(`/comments/${encodeURIComponent(id)}`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ text, username })
         });
-        return await res.json();
+        return data;
     }
 
     async updateTopicComment(id, text, username) {
-        const res = await fetch(`${API_BASE}/topic-comments/${id}`, {
+        const { data } = await this.request(`/topic-comments/${encodeURIComponent(id)}`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ text, username })
         });
-        return await res.json();
+        return data;
     }
     async updateUserRole(username, role, requesterUsername) {
-        const res = await fetch(`${API_BASE}/users/${encodeURIComponent(username)}/role`, {
+        const { data } = await this.request(`/users/${encodeURIComponent(username)}/role`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ role, requesterUsername })
         });
-        return await res.json();
+        return data;
     }
 
     async updateUserProfile(username, formData) {
-        // Uses FormData for file upload support
-        const res = await fetch(`${API_BASE}/users/${encodeURIComponent(username)}`, {
+        const { data } = await this.request(`/users/${encodeURIComponent(username)}`, {
             method: 'PUT',
             body: formData
         });
-        return await res.json();
+        return data;
     }
 
     async deleteUser(username, requesterUsername) {
-        const res = await fetch(`${API_BASE}/users/${encodeURIComponent(username)}`, {
+        const { data } = await this.request(`/users/${encodeURIComponent(username)}`, {
             method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ requesterUsername })
         });
-        return await res.json();
+        return data;
     }
 
     async banUser(username, requesterUsername) {
-        const res = await fetch(`${API_BASE}/users/${encodeURIComponent(username)}/ban`, {
+        const { data } = await this.request(`/users/${encodeURIComponent(username)}/ban`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ requesterUsername })
         });
-        return await res.json();
+        return data;
     }
 
     async deleteComment(id, username) {
-        const res = await fetch(`${API_BASE}/comments/${id}`, {
+        const { data } = await this.request(`/comments/${encodeURIComponent(id)}`, {
             method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username })
         });
-        return await res.json();
+        return data;
     }
 
     async deleteTopicComment(id, username) {
-        const res = await fetch(`${API_BASE}/topic-comments/${id}`, {
+        const { data } = await this.request(`/topic-comments/${encodeURIComponent(id)}`, {
             method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username })
         });
-        return await res.json();
+        return data;
     }
 
     // Events
     async getEvents() {
-        const res = await fetch(`${API_BASE}/events`);
-        return await res.json();
+        const { data } = await this.request('/events');
+        return data;
     }
 
     async createEvent(formData) {
-        const res = await fetch(`${API_BASE}/events`, {
+        const { data } = await this.request('/events', {
             method: 'POST',
             body: formData
         });
-        return await res.json();
+        return data;
     }
 
     async deleteEvent(id, username) {
-        const res = await fetch(`${API_BASE}/events/${id}`, {
+        const { data } = await this.request(`/events/${encodeURIComponent(id)}`, {
             method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username })
         });
-        return await res.json();
+        return data;
     }
 
     async getEventById(id) {
-        const res = await fetch(`${API_BASE}/events/${id}`);
+        const { res, data } = await this.request(`/events/${encodeURIComponent(id)}`);
         if (!res.ok) return null;
-        return await res.json();
+        return data;
     }
 
     async updateEvent(id, formData) {
-        // Fetch API PUT with FormData doesn't need content-type header
-        const res = await fetch(`${API_BASE}/events/${id}`, {
+        const { data } = await this.request(`/events/${encodeURIComponent(id)}`, {
             method: 'PUT',
             body: formData
         });
-        return await res.json();
+        return data;
     }
 }
 

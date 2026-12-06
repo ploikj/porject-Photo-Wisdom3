@@ -21,7 +21,7 @@ async function renderAdmin() {
         document.getElementById('stat-photos').textContent = stats.photoCount;
         document.getElementById('stat-topics').textContent = stats.topicCount;
 
-        const SUPERB_ADMIN = 'narathip.kh.66@ubu.ac.th';
+        const SUPERB_ADMIN = stats.superbAdminUsername;
 
         let allUsers = users;
 
@@ -35,22 +35,25 @@ async function renderAdmin() {
 
             table.innerHTML = usersToRender.map(u => {
                 const isBanned = u.is_banned === 1;
+                const safeUsername = escapeHtml(u.username);
+                const safeRole = escapeHtml(u.role);
                 return `
                 <tr style="border-bottom: 1px solid #2d2f3920;">
-                    <td style="padding: 10px; font-family: monospace;">${u.id}</td>
+                    <td style="padding: 10px; font-family: monospace;">${escapeHtml(u.id)}</td>
                     <td style="padding: 10px;">
-                        <span style="${isBanned ? 'text-decoration: line-through; color: var(--text-muted);' : ''}">${u.name} (@${u.username})</span>
+                        <span style="${isBanned ? 'text-decoration: line-through; color: var(--text-muted);' : ''}">${escapeHtml(u.name)} (@${safeUsername})</span>
                         ${isBanned ? '<span style="color: #ef4444; font-weight: bold; font-size: 0.75rem; margin-left: 5px;">[BANNED]</span>' : ''}
                     </td>
                     <td style="padding: 10px;">
                         <span style="font-size: 0.8rem; padding: 2px 8px; border-radius: 4px; background: ${u.role === 'admin' ? '#f43f5e20' : '#6366f120'}; color: ${u.role === 'admin' ? '#f43f5e' : '#6366f1'};">
-                            ${u.role.toUpperCase()}
+                            ${escapeHtml((u.role || '').toUpperCase())}
                         </span>
                     </td>
                     <td style="padding: 10px;">
-                        ${currentUser.username === SUPERB_ADMIN && u.username !== currentUser.username ?
+                        ${currentUser.username === SUPERB_ADMIN && u.username !== currentUser.username && u.username !== SUPERB_ADMIN ?
                         `<button class="btn btn-sm ${u.role === 'admin' ? 'btn-danger' : 'btn-outline'}" 
-                                onclick="toggleRole('${u.username}', '${u.role}')">
+                                data-username="${safeUsername}" data-role="${safeRole}"
+                                onclick="toggleRole(this.dataset.username, this.dataset.role)">
                                 ${u.role === 'admin' ? 'Revoke Admin' : 'Make Admin'}
                             </button>` :
                         (u.username === currentUser.username ? '<span class="text-muted">Self</span>' : '<span class="text-muted">–</span>')
@@ -59,12 +62,12 @@ async function renderAdmin() {
                     <td style="padding: 10px;">
                         <div class="flex gap-2">
                              ${(currentUser.role === 'admin' && u.username !== SUPERB_ADMIN && u.username !== currentUser.username) ?
-                        `<button class="btn btn-sm ${isBanned ? 'btn-primary' : 'btn-warning'}" onclick="toggleBan('${u.username}', ${isBanned})">
+                        `<button class="btn btn-sm ${isBanned ? 'btn-primary' : 'btn-warning'}" data-username="${safeUsername}" data-banned="${isBanned}" onclick="toggleBan(this.dataset.username, this.dataset.banned === 'true')">
                                     ${isBanned ? 'Unban' : 'Ban'}
                                  </button>` : ''}
                             
-                            ${currentUser.username === SUPERB_ADMIN && u.username !== currentUser.username ?
-                        `<button class="btn btn-danger btn-sm" onclick="deleteUser('${u.username}')">Delete</button>` : ''
+                            ${currentUser.username === SUPERB_ADMIN && u.username !== currentUser.username && u.username !== SUPERB_ADMIN ?
+                        `<button class="btn btn-danger btn-sm" data-username="${safeUsername}" onclick="deleteUser(this.dataset.username)">Delete</button>` : ''
                     }
                         </div>
                     </td>

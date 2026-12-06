@@ -53,24 +53,27 @@ async function renderHistory() {
             }
 
             list.innerHTML = items.map(item => {
-                const link = item.type === 'Topic' ? `topic.html?id=${item.id}` : `photo.html?id=${item.id}`;
+                const link = item.type === 'Topic'
+                    ? `topic.html?id=${encodeURIComponent(item.id)}`
+                    : `photo.html?id=${encodeURIComponent(item.id)}`;
                 const badgeColor = item.type === 'Topic' ? 'var(--primary)' : 'var(--accent, #10b981)';
                 const badgeBg = item.type === 'Topic' ? 'rgba(99, 102, 241, 0.1)' : 'rgba(16, 185, 129, 0.1)';
+                const authorAvatar = safeUrl(item.authorAvatar);
 
                 return `
                     <tr style="border-bottom: 1px solid var(--border);">
                         <td style="padding: 15px;">
-                            <span style="font-size: 0.75rem; background: ${badgeBg}; color: ${badgeColor}; padding: 2px 6px; border-radius: 4px; margin-right: 5px;">${item.type}</span>
-                            <a href="${link}" style="font-weight: 600; font-size: 1.1rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: ellipsis; margin-bottom: 5px; color: var(--text-light); text-decoration: none; vertical-align: middle;">${item.title}</a>
+                            <span style="font-size: 0.75rem; background: ${badgeBg}; color: ${badgeColor}; padding: 2px 6px; border-radius: 4px; margin-right: 5px;">${escapeHtml(item.type)}</span>
+                            <a href="${link}" style="font-weight: 600; font-size: 1.1rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: ellipsis; margin-bottom: 5px; color: var(--text-light); text-decoration: none; vertical-align: middle;">${escapeHtml(item.title)}</a>
                         </td>
                         <td style="padding: 15px;">
                             <div class="flex items-center gap-2">
-                                 ${item.authorAvatar ? `<img src="${item.authorAvatar}" style="width: 24px; height: 24px; border-radius: 50%;">` : ''}
-                                <span>${item.authorName || user.name}</span>
+                                 ${authorAvatar ? `<img src="${authorAvatar}" style="width: 24px; height: 24px; border-radius: 50%;">` : ''}
+                                <span>${escapeHtml(item.authorName || user.name)}</span>
                             </div>
                         </td>
                         <td style="padding: 15px; color: var(--text-muted); font-size: 0.9rem;">
-                            ${item.stats}
+                            ${escapeHtml(item.stats)}
                         </td>
                         <td style="padding: 15px; text-align: right;">
                             ${renderHistoryActions(item)}
@@ -104,18 +107,18 @@ async function renderHistory() {
 }
 
 function renderHistoryActions(item) {
-    // Both are owned by user if we are in history, but double check authorUsername?
-    // Actually history is filtered by user.username, so it's always ours.
+    const safeId = escapeHtml(item.id);
+    const safeTitle = escapeHtml(item.title || '');
 
     if (item.type === 'Topic') {
         return `
-            <button onclick="editTopicProxy('${item.id}', '${(item.title || '').replace(/'/g, "\\'")}', event)" class="btn btn-sm btn-outline" style="margin-left: 10px; padding: 2px 8px; font-size: 0.75rem;">Edit</button>
-            <button onclick="deleteTopicProxy('${item.id}', event)" class="btn btn-sm btn-outline" style="color: #ef4444; border-color: #ef4444; margin-left: 5px; padding: 2px 8px; font-size: 0.75rem;">Delete</button>
+            <button data-id="${safeId}" data-title="${safeTitle}" onclick="editTopicProxy(this.dataset.id, this.dataset.title, event)" class="btn btn-sm btn-outline" style="margin-left: 10px; padding: 2px 8px; font-size: 0.75rem;">Edit</button>
+            <button data-id="${safeId}" onclick="deleteTopicProxy(this.dataset.id, event)" class="btn btn-sm btn-outline" style="color: #ef4444; border-color: #ef4444; margin-left: 5px; padding: 2px 8px; font-size: 0.75rem;">Delete</button>
         `;
     } else {
         return `
-            <button onclick="editPhotoProxy('${item.id}', '${(item.title || '').replace(/'/g, "\\'")}', event)" class="btn btn-sm btn-outline" style="margin-left: 10px; padding: 2px 8px; font-size: 0.75rem;">Edit</button>
-            <button onclick="deletePhotoProxy('${item.id}', event)" class="btn btn-sm btn-outline" style="color: #ef4444; border-color: #ef4444; margin-left: 5px; padding: 2px 8px; font-size: 0.75rem;">Delete</button>
+            <button data-id="${safeId}" data-title="${safeTitle}" onclick="editPhotoProxy(this.dataset.id, this.dataset.title, event)" class="btn btn-sm btn-outline" style="margin-left: 10px; padding: 2px 8px; font-size: 0.75rem;">Edit</button>
+            <button data-id="${safeId}" onclick="deletePhotoProxy(this.dataset.id, event)" class="btn btn-sm btn-outline" style="color: #ef4444; border-color: #ef4444; margin-left: 5px; padding: 2px 8px; font-size: 0.75rem;">Delete</button>
         `;
     }
 }

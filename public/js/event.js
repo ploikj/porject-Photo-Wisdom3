@@ -31,24 +31,28 @@ async function initEventDetails() {
 
 
 
+        const safeTitle = escapeHtml(event.title);
+        const safeLinkUrl = safeUrl(event.link_url);
+        const safeHostAvatar = safeUrl(event.authorAvatar, 'https://ui-avatars.com/api/?name=User&background=random');
+
         container.innerHTML = `
             <div class="event-grid">
                 <!-- Left Column: Poster -->
                 <div class="event-poster-col">
                     <div class="poster-wrapper">
-                        <img src="${event.image_url}" alt="${event.title}" class="event-poster-img">
+                        <img src="${safeUrl(event.image_url)}" alt="${safeTitle}" class="event-poster-img">
                     </div>
                 </div>
                 
                 <!-- Right Column: Details -->
                 <div class="event-info-col">
                     <div class="flex justify-between items-start mb-2">
-                        <h1 class="event-title">${event.title}</h1>
+                        <h1 class="event-title">${safeTitle}</h1>
                     </div>
 
                      ${canManage ? `
                         <div class="margin-bottom-sm">
-                            <a href="create-event.html?id=${event.id}" class="btn btn-outline btn-sm flex items-center gap-2">
+                            <a href="create-event.html?id=${encodeURIComponent(event.id)}" class="btn btn-outline btn-sm flex items-center gap-2">
                                 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                                 Edit Event
                             </a>
@@ -60,36 +64,36 @@ async function initEventDetails() {
                             <span class="meta-icon">📅</span> 
                             <div>
                                 <strong style="display:block; color:white;">Date & Time</strong>
-                                <span>${dateStr} <br> ${timeStr}</span>
+                                <span>${escapeHtml(dateStr)} <br> ${escapeHtml(timeStr)}</span>
                             </div>
                         </div>
                          <div class="meta-item">
                             <span class="meta-icon">📍</span>
                             <div>
                                 <strong style="display:block; color:white;">Location</strong>
-                                <span>${event.location}</span>
+                                <span>${escapeHtml(event.location)}</span>
                             </div>
                         </div>
                     </div>
 
                     <div class="event-description-box">
                         <h3 class="section-label">About This Event</h3>
-                        <p class="event-description">${event.description || 'No description provided.'}</p>
+                        <p class="event-description">${escapeHtml(event.description || 'No description provided.')}</p>
                     </div>
 
-                    ${event.link_url ? `
+                    ${safeLinkUrl ? `
                         <div style="margin-top: 20px; margin-bottom: 30px;">
-                            <a href="${event.link_url}" target="_blank" class="btn btn-primary btn-lg" style="width: 100%; justify-content: center;">
+                            <a href="${safeLinkUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-lg" style="width: 100%; justify-content: center;">
                                 🌐 Visit Official Link
                             </a>
                         </div>
                     ` : ''}
 
                     <div class="host-info">
-                        <img src="${event.authorAvatar || 'https://ui-avatars.com/api/?name=User&background=random'}" class="host-avatar" onerror="this.src='https://ui-avatars.com/api/?name=User&background=random'">
+                        <img src="${safeHostAvatar}" class="host-avatar" onerror="this.src='https://ui-avatars.com/api/?name=User&background=random'">
                         <div>
                             <p class="text-muted" style="font-size: 0.8rem; margin:0;">HOSTED BY</p>
-                            <p class="host-name">${event.authorName || event.authorUsername || 'Unknown'}</p>
+                            <p class="host-name">${escapeHtml(event.authorName || event.authorUsername || 'Unknown')}</p>
                         </div>
                     </div>
                 </div>

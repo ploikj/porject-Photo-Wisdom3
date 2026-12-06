@@ -18,20 +18,21 @@ async function renderPublicBoard() {
             }
 
             list.innerHTML = topicsToRender.map(topic => {
+                const avatarUrl = safeUrl(topic.authorAvatar);
                 return `
                     <tr style="border-bottom: 1px solid var(--border);">
                         <td style="padding: 15px;">
-                            <a href="topic.html?id=${topic.id}" style="font-weight: 600; font-size: 1.1rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: ellipsis; margin-bottom: 5px; color: var(--text-light); text-decoration: none;">${topic.title || 'No Caption'}</a>
+                            <a href="topic.html?id=${encodeURIComponent(topic.id)}" style="font-weight: 600; font-size: 1.1rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: ellipsis; margin-bottom: 5px; color: var(--text-light); text-decoration: none;">${escapeHtml(topic.title || 'No Caption')}</a>
                         </td>
                         <td style="padding: 15px;">
                             <div class="flex items-center gap-2">
-                                 ${topic.authorAvatar ? `<img src="${topic.authorAvatar}" style="width: 24px; height: 24px; border-radius: 50%;">` : ''}
-                                <span>${topic.authorName || topic.author_username}</span>
+                                 ${avatarUrl ? `<img src="${avatarUrl}" style="width: 24px; height: 24px; border-radius: 50%;">` : ''}
+                                <span>${escapeHtml(topic.authorName || topic.author_username)}</span>
                             </div>
                         </td>
 
                         <td style="padding: 15px; color: var(--text-muted); font-size: 0.9rem;">
-                            ${topic.replies || 0} comments • ${topic.views || 0} likes
+                            ${escapeHtml(topic.replies || 0)} comments • ${escapeHtml(topic.views || 0)} views
                         </td>
                         <td style="padding: 15px; text-align: right;">
                             ${renderDeleteTopicBtn(topic)}
@@ -72,8 +73,8 @@ function renderDeleteTopicBtn(topic) {
     const user = auth.getCurrentUser();
     if (user && (user.username === topic.author_username || user.role === 'admin')) {
         return `
-            <button onclick="editTopicProxy('${topic.id}', '${(topic.title || '').replace(/'/g, "\\'")}', event)" class="btn btn-sm btn-outline" style="margin-left: 10px; padding: 2px 8px; font-size: 0.75rem;">Edit</button>
-            <button onclick="deleteTopicProxy('${topic.id}', event)" class="btn btn-sm btn-outline" style="color: #ef4444; border-color: #ef4444; margin-left: 5px; padding: 2px 8px; font-size: 0.75rem;">Delete</button>
+            <button data-id="${escapeHtml(topic.id)}" data-title="${escapeHtml(topic.title || '')}" onclick="editTopicProxy(this.dataset.id, this.dataset.title, event)" class="btn btn-sm btn-outline" style="margin-left: 10px; padding: 2px 8px; font-size: 0.75rem;">Edit</button>
+            <button data-id="${escapeHtml(topic.id)}" onclick="deleteTopicProxy(this.dataset.id, event)" class="btn btn-sm btn-outline" style="color: #ef4444; border-color: #ef4444; margin-left: 5px; padding: 2px 8px; font-size: 0.75rem;">Delete</button>
         `;
     }
     return '';

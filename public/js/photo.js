@@ -30,24 +30,27 @@ function renderCommentTree(comments, currentUser, depth = 0) {
         const isOwner = currentUser && (currentUser.username === c.user || currentUser.role === 'admin');
         const paddingLeft = depth * 20 + 'px'; // Indentation
         const borderLeft = depth > 0 ? 'border-left: 2px solid #2d2f3950;' : ''; // Visual guide
+        const safeCommentId = escapeHtml(c.id);
+        const safeCommentUser = escapeHtml(c.user);
+        const safeCommentText = escapeHtml(c.text || '');
 
         return `
             <div style="margin-bottom: 15px; margin-left: ${paddingLeft}; ${borderLeft} padding-left: ${depth > 0 ? '10px' : '0'};">
                 <div class="flex items-center gap-2 mb-1">
-                    <img src="https://ui-avatars.com/api/?name=${c.user}&background=random" style="width: 24px; height: 24px; border-radius: 50%;">
-                    <span style="font-weight: 600; color: var(--primary); font-size: 0.9rem;">${c.user}</span>
+                    <img src="https://ui-avatars.com/api/?name=${encodeURIComponent(c.user || '')}&background=random" style="width: 24px; height: 24px; border-radius: 50%;">
+                    <span style="font-weight: 600; color: var(--primary); font-size: 0.9rem;">${safeCommentUser}</span>
                     <span style="font-size: 0.8rem; color: var(--text-muted);">${depth > 0 ? 'replied' : ''}</span>
                 </div>
                 <div style="background: var(--bg-hover); padding: 8px 12px; border-radius: 8px; display: inline-block; min-width: 200px;">
-                    <p style="margin: 0; font-size: 0.95rem;">${c.text}</p>
+                    <p style="margin: 0; font-size: 0.95rem;">${safeCommentText}</p>
                 </div>
                 <div class="flex gap-3 mt-1" style="font-size: 0.8rem; align-items: center; opacity: 1;">
-                     ${currentUser ? `<button onclick="replyToProxy('${c.id}', '${c.user}')" class="" style="background:none; border:none; padding:0; cursor:pointer; font-weight: 500; color: #3b82f6;">Reply</button>` : ''}
+                     ${currentUser ? `<button data-id="${safeCommentId}" data-user="${safeCommentUser}" onclick="replyToProxy(this.dataset.id, this.dataset.user)" class="" style="background:none; border:none; padding:0; cursor:pointer; font-weight: 500; color: #3b82f6;">Reply</button>` : ''}
                     ${isOwner ?
                 `<span style="color: var(--border);">•</span>
-                         <button onclick="editCommentProxy('${c.id}', '${(c.text || '').replace(/'/g, "\\'")}')" class="" style="background:none; border:none; padding:0; cursor:pointer; color: #f97316;">Edit</button>
+                         <button data-id="${safeCommentId}" data-text="${safeCommentText}" onclick="editCommentProxy(this.dataset.id, this.dataset.text)" class="" style="background:none; border:none; padding:0; cursor:pointer; color: #f97316;">Edit</button>
                          <span style="color: var(--border);">•</span>
-                         <button onclick="deleteCommentProxy('${c.id}')" class="" style="background:none; border:none; padding:0; cursor:pointer; color: #ef4444;">Delete</button>`
+                         <button data-id="${safeCommentId}" onclick="deleteCommentProxy(this.dataset.id)" class="" style="background:none; border:none; padding:0; cursor:pointer; color: #ef4444;">Delete</button>`
                 : ''}
                 </div>
                 ${renderCommentTree(c.children, currentUser, depth + 1)}
@@ -100,25 +103,25 @@ async function renderPhotoDetails() {
         container.innerHTML = `
             <div class="card" style="padding: 0; overflow: hidden; margin-bottom: 30px;">
                 <div class="photo-header flex items-center gap-4" style="padding: 15px;">
-                    <img src="${photo.authorAvatar}" style="width: 40px; height: 40px; border-radius: 50%; object-fit: cover;">
+                    <img src="${safeUrl(photo.authorAvatar, 'https://ui-avatars.com/api/?background=random')}" style="width: 40px; height: 40px; border-radius: 50%; object-fit: cover;">
                     <div>
-                        <h4 style="margin: 0;">${photo.authorName}</h4>
-                        <span class="text-muted" style="font-size: 0.85rem;">@${photo.authorUsername} • ${new Date(photo.timestamp).toLocaleDateString()}</span>
+                        <h4 style="margin: 0;">${escapeHtml(photo.authorName)}</h4>
+                        <span class="text-muted" style="font-size: 0.85rem;">@${escapeHtml(photo.authorUsername)} • ${escapeHtml(new Date(photo.timestamp).toLocaleDateString())}</span>
                     </div>
                 </div>
                 
-                <img src="${photo.url}" style="width: 100%; height: auto; max-height: 70vh; object-fit: contain; background: #000; display: block;">
+                <img src="${safeUrl(photo.url)}" style="width: 100%; height: auto; max-height: 70vh; object-fit: contain; background: #000; display: block;">
 
                 <div style="padding: 20px;">
-                    <p style="font-size: 1.2rem; margin-bottom: 15px;">${photo.caption}</p>
+                    <p style="font-size: 1.2rem; margin-bottom: 15px;">${escapeHtml(photo.caption)}</p>
                     <div class="flex gap-4 items-center">
-                        <button class="btn btn-outline btn-sm" onclick="toggleLike('${photo.id}')">
-                           ❤️ <span id="like-count">${photo.likes}</span> Likes
+                        <button class="btn btn-outline btn-sm" data-id="${escapeHtml(photo.id)}" onclick="toggleLike(this.dataset.id)">
+                           ❤️ <span id="like-count">${escapeHtml(photo.likes)}</span> Likes
                         </button>
                         ${(photo.camera || photo.lens) ? `
                             <div style="font-size: 0.9rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px;">
                                 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-                                <span>${[photo.camera, photo.lens].filter(Boolean).join(' + ')}</span>
+                                <span>${escapeHtml([photo.camera, photo.lens].filter(Boolean).join(' + '))}</span>
                             </div>
                         ` : ''}
                     </div>
@@ -126,7 +129,7 @@ async function renderPhotoDetails() {
             </div>
 
             <div class="card">
-                <h3>Comments (${photo.comments.length})</h3>
+                <h3>Comments (${escapeHtml(photo.comments.length)})</h3>
                 <div id="comments-list" style="margin-top: 20px;">
                     ${commentsHTML}
                 </div>
