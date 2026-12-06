@@ -6,26 +6,13 @@ const multer = require('multer');
 const fs = require('fs');
 const mysql = require('mysql2/promise');
 const crypto = require('crypto');
+const { loadEnvFile, hashPassword, verifyPassword } = require('./lib/security');
 
 const app = express();
 const PORT = 3000;
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-// Load .env if present (without overriding existing environment variables)
-const envPath = path.join(__dirname, '.env');
-if (fs.existsSync(envPath)) {
-    fs.readFileSync(envPath, 'utf8').split(/\r?\n/).forEach(line => {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) return;
-        const eqIdx = trimmed.indexOf('=');
-        if (eqIdx === -1) return;
-        const key = trimmed.slice(0, eqIdx).trim();
-        const val = trimmed.slice(eqIdx + 1).trim();
-        if (process.env[key] === undefined) {
-            process.env[key] = val;
-        }
-    });
-}
+loadEnvFile(path.join(__dirname, '.env'));
 
 const SUPERB_ADMIN = process.env.SUPERB_ADMIN_USERNAME || 'admin';
 
@@ -42,10 +29,25 @@ const DB_CONFIG = {
     multipleStatements: true
 };
 
-const AUTH_SECRET = process.env.AUTH_SECRET || crypto
-    .createHash('sha256')
-    .update(`${DB_CONFIG.database}:photo-wisdom-auth-secret`)
-    .digest('hex');
+function loadOrCreateAuthSecret() {
+    if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.trim()) {
+        return process.env.AUTH_SECRET.trim();
+    }
+    const secretPath = path.join(__dirname, '.auth_secret');
+    try {
+        if (fs.existsSync(secretPath)) {
+            const existing = fs.readFileSync(secretPath, 'utf8').trim();
+            if (existing.length >= 32) return existing;
+        }
+        const generated = crypto.randomBytes(32).toString('hex');
+        fs.writeFileSync(secretPath, generated, { mode: 0o600 });
+        return generated;
+    } catch {
+        return crypto.randomBytes(32).toString('hex');
+    }
+}
+
+const AUTH_SECRET = loadOrCreateAuthSecret();
 
 function sanitizeUser(user) {
     if (!user) return null;
@@ -260,6 +262,37 @@ async function initDB() {
                     console.log('Migrating: Adding email/google_id columns to users...');
                     await setupConn.query("ALTER TABLE users ADD COLUMN email VARCHAR(255), ADD COLUMN google_id VARCHAR(255)");
                 }
+
+                // Migration: Ensure photos.user_id foreign key uses ON DELETE CASCADE
+                const [photoFkRows] = await setupConn.query(`
+                    SELECT rc.CONSTRAINT_NAME, rc.DELETE_RULE
+                    FROM information_schema.REFERENTIAL_CONSTRAINTS rc
+                    JOIN information_schema.KEY_COLUMN_USAGE kcu
+                      ON rc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA
+                     AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
+                    WHERE rc.CONSTRAINT_SCHEMA = ?
+                      AND rc.TABLE_NAME = 'photos'
+                      AND kcu.COLUMN_NAME = 'user_id'
+                      AND rc.REFERENCED_TABLE_NAME = 'users'
+                `, [DB_CONFIG.database]);
+                for (const fk of photoFkRows) {
+                    if (fk.DELETE_RULE !== 'CASCADE') {
+                        console.log(`Migrating: Updating photos foreign key ${fk.CONSTRAINT_NAME} to ON DELETE CASCADE...`);
+                        await setupConn.query(`ALTER TABLE photos DROP FOREIGN KEY \`${fk.CONSTRAINT_NAME}\``);
+                        await setupConn.query("ALTER TABLE photos ADD CONSTRAINT fk_photos_user_cascade FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE");
+                    }
+                }
+
+                // Migration: Hash any legacy plaintext passwords
+                const [legacyUsers] = await setupConn.query(
+                    "SELECT id, password FROM users WHERE password IS NOT NULL AND password NOT LIKE 'scrypt$%'"
+                );
+                if (legacyUsers.length > 0) {
+                    console.log(`Migrating: Hashing ${legacyUsers.length} legacy password(s)...`);
+                    for (const u of legacyUsers) {
+                        await setupConn.query('UPDATE users SET password = ? WHERE id = ?', [hashPassword(u.password), u.id]);
+                    }
+                }
             } catch (e) {
                 console.log('Migration check skipped:', e.message);
             }
@@ -316,13 +349,29 @@ app.get('/create-event.html', (req, res) => res.sendFile(path.join(__dirname, 'v
 // Login
 app.post('/api/login', async (req, res) => {
     const { username, password } = req.body;
+    if (!username || !password) {
+        return res.status(400).json({ success: false, message: 'Username and password required' });
+    }
     try {
-        const [rows] = await pool.query('SELECT * FROM users WHERE username = ? AND password = ?', [username, password]);
+        const [rows] = await pool.query('SELECT * FROM users WHERE username = ?', [username]);
         if (rows.length > 0) {
-            if (rows[0].is_banned) {
+            const dbUser = rows[0];
+            let validPassword = verifyPassword(password, dbUser.password);
+
+            // Transparent fallback & upgrade if a legacy plaintext row exists
+            if (!validPassword && dbUser.password && !dbUser.password.startsWith('scrypt$') && dbUser.password === password) {
+                validPassword = true;
+                await pool.query('UPDATE users SET password = ? WHERE id = ?', [hashPassword(password), dbUser.id]);
+            }
+
+            if (!validPassword) {
+                return res.status(401).json({ success: false, message: 'Invalid credentials' });
+            }
+
+            if (dbUser.is_banned) {
                 return res.status(403).json({ success: false, banned: true, message: 'Your account has been banned.' });
             }
-            const user = sanitizeUser(rows[0]);
+            const user = sanitizeUser(dbUser);
             const token = signAuthToken(user);
             setAuthCookie(res, token);
             res.json({ success: true, user, token });
@@ -338,49 +387,6 @@ app.post('/api/login', async (req, res) => {
 app.post('/api/logout', (req, res) => {
     clearAuthCookie(res);
     res.json({ success: true });
-});
-
-// Google Login (Prototype)
-app.post('/api/auth/google', async (req, res) => {
-    const { username, email, name, avatar, google_id } = req.body;
-
-    try {
-        const [rows] = await pool.query(
-            'SELECT * FROM users WHERE (email IS NOT NULL AND email = ?) OR (google_id IS NOT NULL AND google_id = ?) OR username = ?',
-            [email || null, google_id || null, username]
-        );
-
-        let user;
-        if (rows.length > 0) {
-            if (rows[0].is_banned) {
-                return res.status(403).json({ success: false, banned: true, message: 'Your account has been banned.' });
-            }
-            user = rows[0];
-        } else {
-            let finalUsername = username;
-            let counter = 1;
-            while (true) {
-                const [check] = await pool.query('SELECT id FROM users WHERE username = ?', [finalUsername]);
-                if (check.length === 0) break;
-                finalUsername = `${username}_${counter}`;
-                counter++;
-            }
-
-            const placeholderPassword = crypto.randomBytes(16).toString('hex');
-            const [result] = await pool.query(
-                'INSERT INTO users (username, password, name, avatar, email, google_id, role) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                [finalUsername, placeholderPassword, name, avatar, email || null, google_id || null, 'user']
-            );
-            user = { id: result.insertId, username: finalUsername, name, role: 'user', avatar, is_banned: 0 };
-        }
-
-        const safeUser = sanitizeUser(user);
-        const token = signAuthToken(safeUser);
-        setAuthCookie(res, token);
-        res.json({ success: true, user: safeUser, token });
-    } catch (e) {
-        res.status(500).json({ success: false, message: e.message });
-    }
 });
 
 // Register
@@ -402,10 +408,11 @@ app.post('/api/register', async (req, res) => {
         // Default avatar: ui-avatars with name
         const displayName = name || username;
         const avatarUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=random`;
+        const hashedPassword = hashPassword(password);
 
         await pool.query(
             'INSERT INTO users (username, password, name, role, avatar) VALUES (?, ?, ?, ?, ?)',
-            [username, password, displayName, 'user', avatarUrl]
+            [username, hashedPassword, displayName, 'user', avatarUrl]
         );
 
         res.json({ success: true, message: 'Registration successful' });
@@ -991,12 +998,36 @@ app.delete('/api/users/:username', requireAdmin, async (req, res) => {
             return res.status(400).json({ success: false, message: 'Cannot delete yourself.' });
         }
 
-        // 3. Delete User
-        const [result] = await pool.query('DELETE FROM users WHERE username = ?', [req.params.username]);
+        // 3. Collect user's uploaded files so disk assets are cleaned up alongside CASCADE delete
+        const [targetUsers] = await pool.query('SELECT id, avatar FROM users WHERE username = ?', [req.params.username]);
+        if (targetUsers.length === 0) {
+            return res.status(404).json({ success: false, message: 'User not found' });
+        }
+        const targetUser = targetUsers[0];
+        const [userPhotos] = await pool.query('SELECT url FROM photos WHERE user_id = ?', [targetUser.id]);
+        const [userEvents] = await pool.query('SELECT image_url FROM events WHERE user_id = ?', [targetUser.id]);
+
+        // 4. Delete User (ON DELETE CASCADE removes related photos, comments, likes, and events)
+        const [result] = await pool.query('DELETE FROM users WHERE id = ?', [targetUser.id]);
 
         if (result.affectedRows === 0) {
             return res.status(404).json({ success: false, message: 'User not found' });
         }
+
+        const filesToRemove = [
+            targetUser.avatar,
+            ...userPhotos.map(p => p.url),
+            ...userEvents.map(ev => ev.image_url)
+        ].filter(u => u && u.startsWith('/uploads/'));
+
+        filesToRemove.forEach(fileUrl => {
+            const filePath = path.join(__dirname, fileUrl);
+            fs.unlink(filePath, (err) => {
+                if (err && err.code !== 'ENOENT') {
+                    console.error('Failed to delete uploaded file:', filePath, err.message);
+                }
+            });
+        });
 
         res.json({ success: true, message: 'User deleted' });
     } catch (e) {

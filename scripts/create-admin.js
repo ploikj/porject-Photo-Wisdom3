@@ -1,21 +1,8 @@
 const mysql = require('mysql2/promise');
-const fs = require('fs');
 const path = require('path');
+const { loadEnvFile, hashPassword } = require('../lib/security');
 
-const envPath = path.join(__dirname, '..', '.env');
-if (fs.existsSync(envPath)) {
-    fs.readFileSync(envPath, 'utf8').split(/\r?\n/).forEach(line => {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) return;
-        const eqIdx = trimmed.indexOf('=');
-        if (eqIdx === -1) return;
-        const key = trimmed.slice(0, eqIdx).trim();
-        const val = trimmed.slice(eqIdx + 1).trim();
-        if (process.env[key] === undefined) {
-            process.env[key] = val;
-        }
-    });
-}
+loadEnvFile(path.join(__dirname, '..', '.env'));
 
 async function createAdmin() {
     const connection = await mysql.createConnection({
@@ -27,7 +14,7 @@ async function createAdmin() {
 
     try {
         const username = process.env.SUPERB_ADMIN_USERNAME || 'admin';
-        const password = process.env.SUPERB_ADMIN_PASSWORD || 'password';
+        const password = hashPassword(process.env.SUPERB_ADMIN_PASSWORD || 'password');
         const name = 'Superb Admin';
         const role = 'admin';
         const avatar = 'https://ui-avatars.com/api/?name=Super+Admin&background=dc2626&color=fff';

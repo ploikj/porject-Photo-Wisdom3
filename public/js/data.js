@@ -26,13 +26,13 @@ class ApiClient {
             data = null;
         }
 
-        if (res.status === 403 && data && data.banned && endpoint !== '/login' && endpoint !== '/auth/google') {
+        if (res.status === 403 && data && data.banned && endpoint !== '/login') {
             localStorage.removeItem('pc_current_user');
             localStorage.removeItem('pc_auth_token');
             fetch(`${API_BASE}/logout`, { method: 'POST' }).catch(() => {});
             alert(data.message || 'Your account has been banned.');
             window.location.href = 'login.html';
-        } else if (res.status === 401 && endpoint !== '/login' && endpoint !== '/auth/google' && localStorage.getItem('pc_current_user')) {
+        } else if (res.status === 401 && endpoint !== '/login' && localStorage.getItem('pc_current_user')) {
             localStorage.removeItem('pc_current_user');
             localStorage.removeItem('pc_auth_token');
             alert('Session expired. Please login again.');
@@ -47,19 +47,6 @@ class ApiClient {
             const { data } = await this.request('/login', {
                 method: 'POST',
                 body: JSON.stringify({ username, password })
-            });
-            return data || { success: false, message: 'Server error' };
-        } catch (e) {
-            console.error(e);
-            return { success: false, message: 'Server error' };
-        }
-    }
-
-    async googleAuth(userData) {
-        try {
-            const { data } = await this.request('/auth/google', {
-                method: 'POST',
-                body: JSON.stringify(userData)
             });
             return data || { success: false, message: 'Server error' };
         } catch (e) {

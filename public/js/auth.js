@@ -30,33 +30,6 @@ class AuthManager {
         window.location.href = 'login.html';
     }
 
-    // Google Login Handler
-    async googleLogin(credentialResponse) {
-        try {
-            // Decode JWT (Client-side for prototype)
-            const payload = JSON.parse(atob(credentialResponse.credential.split('.')[1]));
-
-            const userData = {
-                username: payload.email.split('@')[0], // Use email prefix as username
-                email: payload.email,
-                name: payload.name,
-                avatar: payload.picture,
-                google_id: payload.sub
-            };
-
-            const res = await api.googleAuth(userData);
-            if (res.success) {
-                this.setCurrentUser(res.user, res.token);
-                return { success: true };
-            } else {
-                return { success: false, message: res.message };
-            }
-        } catch (e) {
-            console.error(e);
-            return { success: false, message: 'Google Login Error' };
-        }
-    }
-
     setCurrentUser(user, token) {
         localStorage.setItem(this.currentUserKey, JSON.stringify(user));
         if (token) {
